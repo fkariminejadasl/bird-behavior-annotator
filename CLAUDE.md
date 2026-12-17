@@ -34,7 +34,7 @@
   `docs/design.md` (Tools) are approved.
 - Never overwrite or delete a file outside the repo without asking first. The
   data in `~/Downloads/bird/data` is kept as released: write dataset folders
-  made while developing under `~/Downloads/bird/claude`, not next to the CSV.
+  made while developing under `~/Downloads/bba/claude`, not next to the CSV.
 - Call python and the tools by full path, `/home/fatemeh/miniconda3/envs/bba/bin/python`
   and so on, not `python` or `conda run -n bba`: VS Code puts one env's `bin`
   first on `PATH`, unknown to conda, so they can silently run the wrong env.
@@ -83,7 +83,7 @@ $B/pytest -q
 
 ## Workspace
 
-- Scratch files: `~/Downloads/bird/claude`, not `/tmp` (wiped on shutdown).
+- Scratch files: `~/Downloads/bba/claude`, not `/tmp` (wiped on shutdown).
   Clean up whatever is not worth keeping.
 - Test data: the table in `docs/design.md`.
 - Related repos, to read and reuse from, never to change:

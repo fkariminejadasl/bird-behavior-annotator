@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bird-behavior-annotator"
+version = "0.1.0"
+description = "Annotate bird accelerometer data record by record, with a map, GPS plots and video"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+authors = [{name = "Fatemeh Karimi Nejadasl"}]
+dependencies = [
+    "duckdb>=1.1",  # reads the CSV in a stream, writes and queries the Parquet files
+    "pyarrow>=15",  # Parquet files and tables between DuckDB and Python
+    "pandas>=2.0",  # small tables in the tests and the server
+    "fastapi>=0.110",  # the web server of the app (from session 2)
+    "uvicorn>=0.27",  # runs the FastAPI server
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "black",
+    "isort",
+    "pyflakes",
+]
+
+[tool.setuptools.packages.find]
+include = ["bird_behavior_annotator*"]
+
+# for linters
+# black bird_behavior_annotator tests -l 88; isort bird_behavior_annotator tests --profile black; pyflakes bird_behavior_annotator tests

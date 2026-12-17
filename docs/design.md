@@ -34,7 +34,7 @@ files without cutting them.
   opens without cutting it. The conversion happens by itself the first time a
   CSV is opened.
 - **IMU and GPS stored apart, as the tag records them**, linked by time. Fix
-  info is no longer repeated on every record.
+  info is no longer repeated on every record (only the speed, see Data).
 - **Labels stored as time intervals** (bird, start, end, label), saved at once
   on every change (SQLite file in the dataset folder), with an edit history and
   undo. Export to the existing per-record CSV formats for training.
@@ -180,26 +180,36 @@ fix, burst, bout, segment. (birdapp's README uses "burst" for 20 records; do
 not copy that.)
 
 Dataset folder, made by `import` (DuckDB reads the CSV in a stream, so memory
-stays low; writes sorted by bird and time):
+stays low; writes sorted by bird and time). By default next to the CSV, named
+`<CSV name>_dataset`; `--force` imports again and keeps the label files.
 
 | file | one row per | columns |
 |---|---|---|
-| `records.parquet` | record | device, t (UTC, ms), fix_t, idx, x, y, z (+ gx, gy, gz if present) |
+| `records.parquet` | record | device, t (UTC), fix_t, idx, x, y, z, speed (+ gx, gy, gz later, if present) |
 | `fixes.parquet` | fix | device, t, lat, lon, alt, speed |
-| `bursts.parquet` | burst (run of records without a gap) | device, t_start, t_end, n_records, fix_t |
-| `seconds.parquet` | segment of 1 s | device, t, activity (spread of x, y, z) |
-| `pred.parquet` | predicted segment | device, t_start, t_end, label, confidence, model |
-| `gt.parquet` | GT bout from the CSV | device, t_start, t_end, label |
+| `bursts.parquet` | burst (all records of one fix) | device, t_start, t_end, n_records, fix_t |
+| `seconds.parquet` | second with records | device, t, n_records, activity = sqrt(var x + var y + var z) |
+| `pred.parquet` | run of records with one pred label and confidence (usually one segment) | device, t_start, t_end, label, confidence, n_records, model |
+| `gt.parquet` | GT bout from the CSV | device, t_start, t_end, label, n_records |
 | `labels_<annotator>.sqlite` | annotation interval, and edit | device, t_start, t_end, label, annotator, time |
-| `dataset.json` | | class set, sample rate, y range, source file |
+| `dataset.json` | | class set, sample rate, y range, source file, counts |
 | `videos.csv` | video | optional |
 
 - Inputs for the first version, the two formats already in use: the app CSV of
   birdapp (12 or 13 columns, with pred, positions, optional GT; written by
   `bird_behavior_map/make_data.py` from the database or Ornitela files) and the
   training CSV `starts.csv` (8 columns, GT, no positions). Time as
-  `YYYY-MM-DD HH:MM:SS` or ISO `...T...Z`; a header line is skipped. Record
-  time = fix time + idx / 20 s.
+  `YYYY-MM-DD HH:MM:SS` or ISO `...T...Z`; a header line is skipped; a
+  header naming the speed in km/h (`gps_km_h`) has it divided by 3.6. Record
+  time = fix time + idx / 20 s; in file order instead where a record of the
+  fix has no index or idx 0 comes twice (Simon's file counts each segment
+  from 0).
+- Speed is kept per record as well as per fix: the goose `starts` file
+  changes it within a fix (per segment), and the export must give it back.
+- A row repeated exactly is kept once and counted (Simon's file repeats 2.5
+  million of its 13.9 million rows).
+- t_end = last record + 50 ms. GT bouts and pred runs end where the label or
+  the fix changes, or at a gap over 0.5 s (shorter holes come from rounding).
 - No positions (goose `starts` file): map is empty, plots and annotation work.
 - Export: the annotation (or annotation, else GT) in the label column of the
   8-column `starts.csv` format and the GT column of the 12/13-column app
@@ -283,10 +293,10 @@ low as these packages allow, since colleagues may have an older Python.
 
 | file | what it tests |
 |---|---|
-| `~/dev/bird-behavior-map/examples/6004_gull.csv` | 13 columns, pred only, 4,300 records |
+| `examples/6004_gull.csv` (from bird-behavior-map) | 13 columns, pred only, 4,300 records |
 | `~/Downloads/bird/data/final/starts_gimu_behavior.csv` | GT and pred and positions, 86,760 records |
 | `~/Downloads/bird/data/brent_goose_final/brent_goose_starts.csv` | goose, GT only, bursts of minutes, no positions |
-| `~/Downloads/bird/data/simon/app_data.csv` | 1.6 GB, 15 Ornitela gulls, 3 months, header, ISO time: large file and population |
+| `~/Downloads/bird/data/simon/app_data.csv` | 1.6 GB, 15 Ornitela gulls, 3 months, header, ISO time: size and speed only (a poor file: repeated rows, records without index, lat 0 lon 0) |
 
 ## Verification
 
@@ -308,4 +318,4 @@ low as these packages allow, since colleagues may have an older Python.
   message without attribution and without the characters `"`, `'`, backtick,
   `$`), full paths to python and formatters (black, isort, pyflakes).
 - No Agent tool or workflows unless asked.
-- Scratch files in `~/Downloads/bird/claude`.
+- Scratch files in `~/Downloads/bba/claude`.
