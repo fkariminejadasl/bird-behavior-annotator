@@ -308,8 +308,10 @@ low as these packages allow, since colleagues may have an older Python.
   (`/usr/bin/time -v`); an IMU window query under 100 ms.
 - In the browser, per session, a short checklist (e.g. session 2: scrub with
   the cursor, IMU follows without lag; gull bursts sit side by side with
-  dividers; goose data looks continuous). Claude takes a screenshot with the
-  Chrome extension if available, otherwise the user looks.
+  dividers; goose data looks continuous). Claude checks with headless Chrome:
+  screenshots, and the page's self-test (`?selftest` at the end of the
+  address: it presses keys and buttons and reports in the console; run by
+  `tests/test_browser.py`). Then the user looks.
 
 ## Conventions for the new repo (written in its `CLAUDE.md`)
 

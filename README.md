@@ -3,8 +3,8 @@
 Annotate bird accelerometer (IMU) data record by record, with a map, GPS plots
 and video. A small web app that runs on your own computer.
 
-**In development.** Done: turning a CSV into a dataset folder, and `info`.
-The app itself comes next; see [docs/status.md](docs/status.md).
+**In development.** Done: the viewer, read only (session 2). Next: the map,
+then labeling; see [docs/status.md](docs/status.md).
 
 ## Install
 
@@ -13,6 +13,42 @@ Python 3.10 or newer. In the repository folder:
 ```bash
 pip install .
 ```
+
+## Run the app
+
+```bash
+python -m bird_behavior_annotator data.csv
+```
+
+The first time, this converts the CSV into a dataset folder (see below); then
+it opens the app in the browser, at `http://127.0.0.1:8050`. Ctrl+C in the
+terminal stops it. A dataset folder works too, in place of the CSV.
+
+- `--port 8060`: another address, to run two apps side by side.
+- `--no-browser`: do not open the browser.
+- `--out` and `--classes`: as for `import`, below.
+
+What the page shows, top to bottom:
+
+| part | what it does |
+|---|---|
+| info panel (right) | the moment at the cursor: time, fix, GT and pred labels |
+| whole recording | the bird's whole recording, coloured by GT, else pred. The box is the time of the overview (1 day at first): drag it, or its edges |
+| overview | GPS speed, altitude and activity in that time. The orange box is the IMU window: click or drag to move it |
+| IMU window | x, y, z of 10 s of data, with the annotation, GT and pred lanes above (pred paler where the confidence is low). Gaps between bursts are drawn as 0.5 s, with a dashed line: time to the next burst, its speed and altitude |
+
+| key or control | action |
+|---|---|
+| Left, Right | half a window back, on |
+| Shift+Left, Shift+Right | previous, next burst |
+| Space or Play | the cursor moves at clock speed |
+| click the IMU plot | puts the cursor there |
+| mouse wheel on the IMU plot, or 3-60 s buttons, or type | window length |
+| Gaps squeezed / Real time | gaps drawn as 0.5 s, or in clock time |
+| y fixed / y auto | y axis -2.5 to 2.5 g, or fit to the window |
+| UTC / Local | times in UTC or Dutch time |
+
+The browser remembers these settings, and where you were in each dataset.
 
 ## Import a CSV
 
@@ -67,3 +103,18 @@ taken in file order. A row repeated exactly is kept once.
 
 Parquet is a compact table file; pandas reads it with `pd.read_parquet`. The
 exact columns are in `bird_behavior_annotator/importer.py`.
+
+## JavaScript libraries
+
+Shipped in `bird_behavior_annotator/static/vendor/`, so no internet is needed:
+
+| library | version | licence |
+|---|---|---|
+| [uPlot](https://github.com/leeoniya/uPlot) (plots) | 1.6.32 | MIT, in `vendor/uplot/LICENSE` |
+
+## For developers
+
+`pytest` runs all tests. With Chrome installed, `tests/test_browser.py` opens
+the page in headless Chrome with `?selftest` at the end of the address: the
+page presses keys and buttons itself and reports in the browser console
+(`static/js/selftest.js`).

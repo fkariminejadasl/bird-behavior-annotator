@@ -3,17 +3,46 @@
 Only the part asked for is read from the Parquet files, so a large dataset
 opens at once. Times go in and out as milliseconds since 1970-01-01 UTC, as
 the browser counts them.
+
+The IMU window holds a number of seconds of data, not of clock time: a gap (the
+next record more than 0.5 s later) is drawn as 0.5 s, so short bursts minutes
+apart sit side by side. Its x axis, "display seconds", counts from the first
+record of the window.
 """
 
 import json
+import math
+from datetime import timezone
 from pathlib import Path
 
 import duckdb
+import numpy as np
 
 from bird_behavior_annotator.classes import CLASS_SETS
-from bird_behavior_annotator.importer import DATA_FILES, sql_str
+from bird_behavior_annotator.importer import DATA_FILES, GAP_MS, sql_str
 
 VALID_POSITION = "lat IS NOT NULL AND lon IS NOT NULL AND NOT (lat = 0 AND lon = 0)"
+MAX_POINTS = 20_000  # more records in a window: min and max per bucket instead
+BUCKETS = 2_000  # buckets of a downsampled window
+FIRST_SPAN_MS = 60_000  # clock time read first to fill a window; grows x8
+
+
+def to_ms(dt) -> int:
+    """A naive UTC datetime as milliseconds since 1970."""
+    return int(dt.replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def _list(a) -> list:
+    """A numpy array as a JSON-ready list, NaN as None."""
+    if a.dtype.kind == "f":
+        return [None if v != v else v for v in a.tolist()]
+    return a.tolist()
+
+
+def display_steps(t: np.ndarray, squeeze: bool) -> np.ndarray:
+    """Display ms from each record to the next: a gap is drawn as 0.5 s."""
+    steps = np.diff(t)
+    return np.minimum(steps, GAP_MS) if squeeze else steps
 
 
 class Dataset:
@@ -31,9 +60,21 @@ class Dataset:
         for name in DATA_FILES:
             path = sql_str(self.folder / f"{name}.parquet")
             self.con.execute(f"CREATE VIEW {name} AS SELECT * FROM {path}")
+        # First record and end of the last record of each bird, in ms
+        self.ranges = {
+            d: (a, b)
+            for d, a, b in self._query(
+                "SELECT device, epoch_ms(min(t_start)), epoch_ms(max(t_end))"
+                " FROM bursts GROUP BY device"
+            ).fetchall()
+        }
+
+    def _query(self, sql: str, params=None):
+        # A cursor per query: the server asks from several threads
+        return self.con.cursor().execute(sql, params or [])
 
     def _rows(self, sql: str, params=None) -> list[dict]:
-        cursor = self.con.execute(sql, params or [])
+        cursor = self._query(sql, params)
         names = [d[0] for d in cursor.description]
         return [dict(zip(names, row)) for row in cursor.fetchall()]
 
@@ -65,14 +106,216 @@ class Dataset:
                   SELECT label, 0 AS gt, n_records AS pred FROM pred)
             GROUP BY label ORDER BY label""")
 
+    def info(self) -> dict:
+        """What the browser needs first: classes and birds."""
+        c = self.classes
+        birds = self.birds()
+        for b in birds:
+            b["first"], b["last"] = to_ms(b["first"]), to_ms(b["last"])
+        return {
+            "name": self.folder.name,
+            "source": self.meta["source"]["path"],
+            "sample_rate": self.meta["sample_rate"],
+            "y_range": self.meta["y_range"],
+            "altitude": self.meta["source"]["columns"] == 13,
+            "classes": {
+                "name": c.name,
+                "names": list(c.names),
+                "colors": list(c.colors),
+                "keys": [c.key(i) for i in range(len(c.names))],
+            },
+            "birds": birds,
+        }
+
     def records(self, device: int, start_ms: int, end_ms: int) -> dict:
         """The records of one bird from start to end (end not included).
 
-        Returns numpy arrays t (ms), x, y, z, in time order.
+        Returns numpy arrays t (ms), f (its fix, ms), x, y, z, in time order.
         """
-        return self.con.execute(
+        return self._query(
             """
-            SELECT epoch_ms(t) AS t, x, y, z FROM records
+            SELECT epoch_ms(t) AS t, epoch_ms(fix_t) AS f, x, y, z FROM records
             WHERE device = ? AND t >= epoch_ms(?) AND t < epoch_ms(?)""",
-            [device, start_ms, end_ms],
+            [device, math.floor(start_ms), math.ceil(end_ms)],
         ).fetchnumpy()
+
+    def window(
+        self, device: int, start_ms: int, seconds: float, squeeze: bool = True
+    ) -> dict:
+        """The IMU window: `seconds` of data from the first record at or after
+        start. With squeeze, gaps count as 0.5 s; else clock time."""
+        length = seconds * 1000
+        first, end = self.ranges.get(device, (0, 0))
+        start = max(int(start_ms), first)
+        span = max(4 * length, FIRST_SPAN_MS)
+        while True:
+            r = self.records(device, start, start + span)
+            if len(r["t"]):
+                steps = display_steps(r["t"], squeeze)
+                x = np.concatenate([[0], np.cumsum(steps)])
+                if x[-1] >= length:
+                    break
+            if start + span >= end:
+                break
+            span *= 8
+        if not len(r["t"]):
+            return {"device": device, "t": [], "x": [], "f": [], "gt": [], "pred": []}
+        keep = x < length
+        r = {k: v[keep] for k, v in r.items()}
+        x = x[keep]
+        t0, t1 = int(r["t"][0]), int(r["t"][-1]) + 50
+        downsampled = len(x) > MAX_POINTS
+        if downsampled:
+            r, x = _min_max(r, x, length)
+        fixes = self._rows(
+            """
+            SELECT epoch_ms(t) AS t, speed, alt, lat, lon FROM fixes
+            WHERE device = ? AND t >= epoch_ms(?) AND t <= epoch_ms(?)""",
+            [device, int(r["f"].min()), int(r["f"].max())],
+        )
+        return {
+            "device": device,
+            "start": t0,
+            "end": t1,
+            "seconds": seconds,
+            "squeeze": squeeze,
+            "downsampled": downsampled,
+            "t": _list(r["t"]),
+            "x": _list(x / 1000),
+            "f": _list(r["f"]),
+            "ax": _list(r["x"]),
+            "ay": _list(r["y"]),
+            "az": _list(r["z"]),
+            "fixes": fixes,
+            "gt": self._intervals("gt", device, t0, t1),
+            "pred": self._intervals("pred", device, t0, t1),
+        }
+
+    def _intervals(self, name: str, device: int, start: int, end: int) -> list:
+        extra = ", confidence" if name == "pred" else ""
+        return self._rows(
+            f"""
+            SELECT epoch_ms(t_start) AS t_start, epoch_ms(t_end) AS t_end,
+                label{extra}
+            FROM {name}
+            WHERE device = ? AND t_end > epoch_ms(?) AND t_start < epoch_ms(?)
+            ORDER BY t_start""",
+            [device, start, end],
+        )
+
+    def seek_back(
+        self, device: int, t_ms: int, seconds: float, squeeze: bool = True
+    ) -> int:
+        """The record from which `seconds` of data reach to t (t not included)."""
+        length = seconds * 1000
+        first, _ = self.ranges.get(device, (0, 0))
+        if not squeeze:
+            return max(first, int(t_ms - length))
+        span = max(4 * length, FIRST_SPAN_MS)
+        while True:
+            ts = self.records(device, t_ms - span, t_ms)["t"]
+            if len(ts):
+                steps = display_steps(np.append(ts, t_ms), True)
+                dist = np.cumsum(steps[::-1])[::-1]  # from each record to t
+                within = dist <= length
+                if not within.all() or t_ms - span <= first:
+                    return int(ts[np.argmax(within)]) if within.any() else t_ms
+            elif t_ms - span <= first:
+                return t_ms
+            span *= 8
+
+    def next_burst(self, device: int, t_ms: int, forward: bool) -> int | None:
+        """Start of the next burst after t, or of the last one before t."""
+        if forward:
+            sql = "t_start > epoch_ms(?) ORDER BY t_start"
+        else:
+            sql = "t_start < epoch_ms(?) ORDER BY t_start DESC"
+        row = self._query(
+            f"SELECT epoch_ms(t_start) FROM bursts WHERE device = ? AND {sql} LIMIT 1",
+            [device, t_ms],
+        ).fetchone()
+        return row[0] if row else None
+
+    def overview(self, device: int, start: int, end: int, points: int = 2000) -> dict:
+        """Speed and altitude per fix, and activity per second, from start to
+        end. Above `points`, the mean (speed, altitude) or the largest
+        (activity) per bucket of time instead."""
+        width = max(1, -(-(end - start) // points))  # ms per bucket
+        out = {}
+        for name, columns in [
+            ("fixes", {"speed": "avg", "alt": "avg"}),
+            ("seconds", {"activity": "max"}),
+        ]:
+            where = "device = ? AND t >= epoch_ms(?) AND t < epoch_ms(?)"
+            params = [device, start, end]
+            (n,) = self._query(
+                f"SELECT count(*) FROM {name} WHERE {where}", params
+            ).fetchone()
+            if n <= points:
+                cols = ", ".join(columns)
+                sql = f"SELECT epoch_ms(t) AS t, {cols} FROM {name} WHERE {where}"
+            else:
+                cols = ", ".join(f"{f}({c}) AS {c}" for c, f in columns.items())
+                bucket = f"(epoch_ms(t) - {start}) // {width}"
+                sql = (
+                    f"SELECT {start} + {bucket} * {width} + {width // 2} AS t, {cols}"
+                    f" FROM {name} WHERE {where} GROUP BY {bucket} ORDER BY t"
+                )
+            data = self._query(sql, params).fetchnumpy()
+            out[name] = {k: _list(v) for k, v in data.items()}
+        out["bucket_ms"] = width
+        return out
+
+    def navigator(self, device: int, buckets: int = 1000) -> dict:
+        """The whole recording of a bird in buckets of time: records per
+        bucket, and its most common GT and pred label."""
+        first, end = self.ranges.get(device, (0, 1))
+        buckets = max(1, min(int(buckets), 5000))
+        width = max(1, -(-(end - first) // buckets))
+        n = np.zeros(buckets, dtype=np.int64)
+        labels = {"gt": [None] * buckets, "pred": [None] * buckets}
+        bucket = f"least((epoch_ms(t) - {first}) // {width}, {buckets - 1})"
+        rows = self._query(
+            f"SELECT {bucket} AS b, sum(n_records) FROM seconds"
+            f" WHERE device = ? GROUP BY b",
+            [device],
+        ).fetchall()
+        for b, count in rows:
+            n[b] = count
+        for name in labels:
+            b_start = bucket.replace("epoch_ms(t)", "epoch_ms(t_start)")
+            rows = self._query(
+                f"""
+                SELECT b, arg_max(label, n) FROM (
+                    SELECT {b_start} AS b, label, sum(n_records) AS n
+                    FROM {name} WHERE device = ? GROUP BY b, label)
+                GROUP BY b""",
+                [device],
+            ).fetchall()
+            for b, label in rows:
+                labels[name][b] = label
+        return {
+            "start": first,
+            "end": end,
+            "bucket_ms": width,
+            "n": n.tolist(),
+            **labels,
+        }
+
+
+def _min_max(r: dict, x: np.ndarray, length: float) -> tuple[dict, np.ndarray]:
+    """Two points per bucket of display time: the smallest x, y, z, then the
+    largest. Drawn as lines they look like the full data."""
+    b = np.minimum((x * BUCKETS // length).astype(np.int64), BUCKETS - 1)
+    idx = np.flatnonzero(np.diff(b, prepend=-1))
+    half = length / BUCKETS / 2
+    out = {
+        "t": np.repeat(r["t"][idx], 2),
+        "f": np.repeat(r["f"][idx], 2),
+    }
+    for k in ["x", "y", "z"]:
+        lo = np.fmin.reduceat(r[k], idx)
+        hi = np.fmax.reduceat(r[k], idx)
+        out[k] = np.column_stack([lo, hi]).ravel()
+    xs = np.column_stack([x[idx], x[idx] + half]).ravel()
+    return out, xs

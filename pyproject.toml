@@ -29,5 +29,14 @@ test = [
 [tool.setuptools.packages.find]
 include = ["bird_behavior_annotator*"]
 
+# the page and its JavaScript ship with the package
+[tool.setuptools.package-data]
+bird_behavior_annotator = [
+    "static/*.html",
+    "static/*.css",
+    "static/js/*.js",
+    "static/vendor/uplot/*",
+]
+
 # for linters
 # black bird_behavior_annotator tests -l 88; isort bird_behavior_annotator tests --profile black; pyflakes bird_behavior_annotator tests

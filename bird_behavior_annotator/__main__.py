@@ -1,10 +1,13 @@
 """Command line of bird-behavior-annotator.
 
+python -m bird_behavior_annotator data.csv     (or a dataset folder) runs the app
+
 python -m bird_behavior_annotator import data.csv [--out FOLDER] [--classes goose]
 python -m bird_behavior_annotator info FOLDER   (or the CSV it was made from)
 """
 
 import argparse
+import sys
 from pathlib import Path
 
 import duckdb
@@ -12,6 +15,7 @@ import duckdb
 from bird_behavior_annotator.classes import CLASS_SETS
 from bird_behavior_annotator.dataset import Dataset
 from bird_behavior_annotator.importer import default_folder, import_csv
+from bird_behavior_annotator.server import serve
 
 
 def table(header: list[str], rows: list[list]) -> str:
@@ -96,27 +100,56 @@ def show_info(path: Path) -> None:
         print(table(["class", "GT records", "pred records"], rows))
 
 
+def run_app(path: Path, out: Path | None, classes: str, port: int, browser: bool):
+    """Import the CSV if not done yet, then run the app."""
+    if path.suffix.lower() == ".csv":
+        folder = out or default_folder(path)
+        if not (folder / "dataset.json").exists():
+            print(f"First time: importing {path} into {folder}")
+            import_csv(path, folder, classes)
+    else:
+        folder = path
+    serve(folder, port, browser)
+
+
+COMMANDS = ["import", "info", "serve"]
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # The app is the default: python -m bird_behavior_annotator data.csv
+    if argv and argv[0] not in COMMANDS + ["-h", "--help"]:
+        argv.insert(0, "serve")
     parser = argparse.ArgumentParser(
         prog="python -m bird_behavior_annotator",
-        description="Annotate bird accelerometer data record by record.",
+        description="Annotate bird accelerometer data record by record."
+        " Run the app with: python -m bird_behavior_annotator data.csv",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    def out_and_classes(p):
+        p.add_argument(
+            "--out",
+            type=Path,
+            help="dataset folder; default: next to the CSV, named <CSV name>_dataset",
+        )
+        p.add_argument(
+            "--classes",
+            choices=sorted(CLASS_SETS),
+            default="gull",
+            help="class set of the labels (default: gull)",
+        )
+
+    p = sub.add_parser("serve", help="run the app (the default command)")
+    p.add_argument("path", type=Path, help="CSV, or a dataset folder")
+    out_and_classes(p)
+    p.add_argument("--port", type=int, default=8050, help="default: 8050")
+    p.add_argument("--no-browser", action="store_true", help="do not open the browser")
     p = sub.add_parser("import", help="convert a CSV into a dataset folder")
     p.add_argument(
         "csv", type=Path, help="CSV, 8 columns (starts.csv) or 12-13 (birdapp)"
     )
-    p.add_argument(
-        "--out",
-        type=Path,
-        help="dataset folder; default: next to the CSV, named <CSV name>_dataset",
-    )
-    p.add_argument(
-        "--classes",
-        choices=sorted(CLASS_SETS),
-        default="gull",
-        help="class set of the labels (default: gull)",
-    )
+    out_and_classes(p)
     p.add_argument(
         "--force",
         action="store_true",
@@ -127,12 +160,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
-        if args.command == "import":
+        if args.command == "serve":
+            run_app(args.path, args.out, args.classes, args.port, not args.no_browser)
+        elif args.command == "import":
             import_csv(args.csv, args.out, args.classes, args.force)
         elif args.command == "info":
             show_info(args.path)
     except (OSError, ValueError, duckdb.Error) as e:
         parser.exit(1, f"error: {e}\n")
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

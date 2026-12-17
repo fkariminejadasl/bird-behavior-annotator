@@ -1,5 +1,9 @@
 """Shared test data and helpers."""
 
+import socket
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
@@ -80,3 +84,34 @@ def same_rows(a: pd.DataFrame, b: pd.DataFrame) -> None:
     a = a.sort_values(list(a.columns)).reset_index(drop=True)
     b = b.sort_values(list(b.columns)).reset_index(drop=True)
     pd.testing.assert_frame_equal(a, b, check_dtype=False, rtol=0, atol=1e-9)
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextmanager
+def running_app(folder: Path):
+    """The app's server in a thread; yields its address."""
+    import uvicorn
+
+    from bird_behavior_annotator.server import create_app
+
+    port = free_port()
+    config = uvicorn.Config(
+        create_app(folder), host="127.0.0.1", port=port, log_level="warning"
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(200):
+        if server.started:
+            break
+        time.sleep(0.05)
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(10)

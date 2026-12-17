@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bird behavior annotator</title>
+<link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <b>Bird behavior annotator</b>
+  <span id="dataset" class="muted"></span>
+  <label>Bird <select id="bird"></select></label>
+  <span class="spacer"></span>
+  <span class="group" id="tz">
+    <button data-v="utc" title="Times in UTC">UTC</button><button data-v="local" title="Times in Dutch time (Europe/Amsterdam)">Local</button>
+  </span>
+</header>
+
+<section id="top">
+  <div id="map">The map comes in session 3.</div>
+  <div id="info"></div>
+</section>
+
+<section id="nav-wrap">
+  <div class="title">Whole recording <span class="hint">colour: GT label, else pred; grey: no label. Drag the box, or its edges: the time shown in the overview.</span></div>
+  <canvas id="navigator"></canvas>
+</section>
+
+<section id="overview">
+  <div class="title">Overview <span class="hint">orange box: the IMU window. Click or drag to move it.</span></div>
+  <div id="ov-speed" class="ov"></div>
+  <div id="ov-alt" class="ov"></div>
+  <div id="ov-act" class="ov"></div>
+</section>
+
+<section id="imu-wrap">
+  <div class="title">IMU window <span id="imu-note" class="hint"></span></div>
+  <div id="imu"></div>
+</section>
+
+<footer id="controls">
+  <span>IMU window:</span>
+  <span class="group" id="len"></span>
+  <input id="len-input" type="number" min="0.5" max="3600" step="any" title="Type any length in seconds, then Enter"> s
+  <span class="group" id="gaps">
+    <button data-v="squeeze" title="Gaps between bursts drawn as 0.5 s">Gaps squeezed</button><button data-v="real" title="Clock time">Real time</button>
+  </span>
+  <span class="group" id="yaxis">
+    <button data-v="fixed" title="Same y range in every window">y fixed</button><button data-v="auto" title="y range fits the window">y auto</button>
+  </span>
+  <button id="play" title="Space">&#9654; Play</button>
+  <span class="keys">Keys: &larr; &rarr; half window &middot; Shift+&larr; &rarr; previous / next burst &middot; Space play &middot; mouse wheel on the IMU plot: window length &middot; click the IMU plot: cursor</span>
+</footer>
+
+<script src="/static/vendor/uplot/uPlot.iife.min.js"></script>
+<script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
