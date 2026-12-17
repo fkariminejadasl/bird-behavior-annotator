@@ -16,10 +16,12 @@ fix. It cannot be used to annotate at the level of records:
   "one short burst per fix" design.
 
 Goal: a new app where one can label any stretch of records (gull bursts of
-1-10 s and goose bursts of 5 min alike), see ground truth (GT) and predicted
-labels (pred) side by side (both, one or none), see where it happened on a
-map or aerial photo, for one bird or many, sync a video when there is one, and
-open large files without cutting them.
+1-10 s and goose bursts of 5 min alike); see three kinds of labels side by
+side, any of them possibly missing: the annotation made in this app, the
+ground truth that came with the data (GT, from experts or video) and the
+model's predicted labels (pred); see where it happened on a map or aerial
+photo, for one bird or many; sync a video when there is one; and open large
+files without cutting them.
 
 ## Recommendation in short
 
@@ -36,6 +38,11 @@ open large files without cutting them.
 - **Labels stored as time intervals** (bird, start, end, label), saved at once
   on every change (SQLite file in the dataset folder), with an edit history and
   undo. Export to the existing per-record CSV formats for training.
+- **Three label lanes above the IMU plot**: the annotation (made in the app,
+  the only one that can be edited), GT and pred, each shown when present.
+- **IMU plot of 10 s by default**, adjustable by each person and remembered.
+  Longer stretches (a day) only for the map track and the GPS speed and
+  altitude plots, never for the IMU.
 - **One time bar for everything**: map, plots and video always show the same
   moment.
 - **Gaps between bursts are squeezed** in the IMU plot, so gull bursts (10 s
@@ -54,42 +61,46 @@ open large files without cutting them.
 ## What the screen looks like
 
 ```
-+---------------------------------------------+------------------+
-| MAP  [Light map | OSM | Satellite | NL aerial]| VIDEO (if any)   |
-|  focus bird track, coloured fixes,           | or info panel:   |
-|  current position marker, other birds        | bird, time, GT,  |
-|  Birds: [focus | all]  Trail: [none..period] | pred, confidence |
-+---------------------------------------------+------------------+
++-----------------------------------------------+------------------+
+| MAP [Light map | OSM | Satellite | NL aerial] | VIDEO (if any)   |
+|  focus bird track, coloured fixes,            | or info panel:   |
+|  current position marker, other birds         | bird, time, the  |
+|  Birds: [focus|all]  Trail: [none..overview]  | 3 labels, conf.  |
++-----------------------------------------------+------------------+
 | NAVIGATOR: the whole recording of the bird; where data exists,   |
-|  coloured by behavior; drag handles = the "period" (default 1 day)|
+|  coloured by behavior; drag handles = overview (default 1 day)   |
 +------------------------------------------------------------------+
-| PERIOD: GPS speed, altitude, activity over the period; a cursor  |
-|  marks the detail window; click or drag to move it               |
+| OVERVIEW: GPS speed, altitude, activity; one value per fix or    |
+|  per second, no IMU; a box marks the IMU window: click or drag   |
 +------------------------------------------------------------------+
-| DETAIL: GT lane, pred lane (shade = confidence), IMU x y z;       |
-|  default 10 s of data, gaps squeezed, burst dividers with        |
-|  "+5 min 12 s, 12.5 m/s, 8 m"                                    |
+| IMU WINDOW (default 10 s, adjustable): annotation lane, GT lane, |
+|  pred lane (shade = confidence), IMU x y z; gaps squeezed; burst |
+|  dividers with "+5 min 12 s, 12.5 m/s, 8 m"                      |
 +------------------------------------------------------------------+
-| [1 Flap][2 ExFlap]...[0 Pecking] [Erase] [Accept pred] [Undo]    |
-| Window: [3 s|10 s|30 s|2 min|10 min]  Snap: [record|1 s]  UTC/local|
+| [1 Flap]...[0 Pecking] [Erase] [Copy pred] [Copy GT] [Undo]      |
+| IMU window: [3|5|10|20|30|60 s|type] Snap: [record|1 s] UTC/local|
 +------------------------------------------------------------------+
 ```
 
 ## Design decisions
 
-### Time: two nested ranges and one cursor
+### Time: an IMU window, an overview, and one cursor
 
-- **Period** (chosen on the navigator, default 1 day): what the map track and
-  the speed/altitude/activity plots show. This is birdapp's time-window bar.
-- **Detail window** (inside the period, default 10 s of data): what the IMU
-  plot shows. At 20 Hz, 10 s is 200 records, about 7 pixels per record: wing
-  beats of 3-4 Hz are clear. 30 s still shows them as texture; minutes show
-  only activity (like `wTT_09-10-2024_labels.png`). Presets 3 s, 10 s, 30 s,
-  2 min, 10 min; mouse wheel zooms.
-- **Scrubbing**: drag the cursor in the period plot, or the window in the
-  navigator, and everything follows (IMU, map marker, video). Keys: Left/Right
-  half a window, Shift+Left/Right previous/next burst, Space play/pause.
-- **Squeezed gaps**: in the detail plot, a gap longer than 0.5 s is drawn as a
+- **IMU window**: what the IMU plot (x, y, z) shows. Default 10 s of data:
+  longer makes the three axes unreadable. At 20 Hz, 10 s is 200 records,
+  about 7 pixels per record, and wing beats of 3-4 Hz are clear. Each person
+  can change it: buttons 3, 5, 10, 20, 30 and 60 s, a box to type any length,
+  and the mouse wheel. The choice is remembered in that person's browser.
+- **Overview** (chosen on the navigator, default 1 day, adjustable): what the
+  map track and the GPS speed, altitude and activity plots show. These hold
+  one value per fix (activity: per second), not the IMU records, so a day
+  stays readable: a gull with a fix every 5 min gives 288 points. The overview
+  is for finding where to look; labeling is done in the IMU window. This is
+  birdapp's time-window bar.
+- **Scrubbing**: drag the box in the overview plot, or the navigator, and
+  everything follows (IMU, map marker, video). Keys: Left/Right half a window,
+  Shift+Left/Right previous/next burst, Space play/pause.
+- **Squeezed gaps**: in the IMU plot, a gap longer than 0.5 s is drawn as a
   0.5 s space with a dashed divider and a label (gap length, speed and altitude
   of the next fix). Toggle to real time.
 - IMU y axis fixed by default (-2.5 to 2.5 g, set per dataset), so amplitudes
@@ -104,17 +115,18 @@ open large files without cutting them.
   Imagery), NL aerial photos (PDOK Luchtfoto, 8-25 cm, Netherlands only; check
   the tile URL when implementing). Tiles need internet.
 - **Birds**: focus bird only, or all birds. **Trail**: none (current position
-  only), 1 h, 6 h, 1 day, whole period. Default: focus bird, whole period (as
+  only), 1 h, 6 h, 1 day, whole overview. Default: focus bird, whole overview (as
   birdapp); with all birds, 1 h. Click a bird to make it the focus bird; click
   a fix to jump there.
 - **Colours**: grey track line. Each fix is a dot coloured by the most common
   label of its burst; a dark ring when the burst holds more than one label;
-  grey when unlabeled. Colour by: GT, pred, or GT else pred. Hover shows the
-  labels of the burst as small coloured blocks, not text.
+  grey when unlabeled. Colour by: annotation, GT, pred, or the best there is
+  (annotation, else GT, else pred; the default). Hover shows the labels of the
+  burst as small coloured blocks, not text.
 - **Where each record was** (interpolation): a record's position is
   interpolated in time between the fix before and the fix after it (linear, if
   the fixes are at most 30 min apart). There is no gyroscope, so this is the
-  best guess. For the detail window the interpolated path is drawn thick,
+  best guess. For the IMU window the interpolated path is drawn thick,
   coloured record by record. For goose bursts this shows where foraging turned
   into walking; for gull bursts of a few seconds it stays near the fix.
 - Population view: all birds at the cursor time, each dot coloured by its label
@@ -122,26 +134,32 @@ open large files without cutting them.
 
 ### Annotation
 
-- Drag on the detail plot (or the period plot for long stretches) to select;
-  a number key or a button sets the label. Snap to records (50 ms) by default,
-  or to 1 s.
-- Double-click a burst: select all of it. Erase (Delete key), Accept pred
-  (copy pred into GT for the selection), Undo (Ctrl+Z).
+- **Three label lanes** above the IMU plot, each shown when present:
+  - **annotation**: the labels made in this app by the person at the
+    computer. The only lane that can be edited.
+  - **GT** (ground truth): the labels that came with the data, from experts or
+    video. Read only.
+  - **pred**: the model's labels, one per segment (1 s), faded where the
+    confidence is low. Read only.
+- Drag on the IMU plot (or the overview plot for long stretches) to select; a
+  number key or a button sets the annotation. Snap to records (50 ms) by
+  default, or to 1 s.
+- Double-click a burst: select all of it. Erase (Delete key). Copy pred or
+  Copy GT: copy that lane into the annotation for the selection, quick when the
+  model or the old label is right. Undo (Ctrl+Z).
 - Saved at once to `labels_<annotator>.sqlite` in the dataset folder (safe if
   the laptop shuts down). The app asks the annotator's name on first start.
-  Every change also goes to an edit history table (who, when, what). A new
-  annotator's file starts as a copy of the GT that came with the CSV
-  (`gt.parquet`), so each file holds that person's full GT.
+  The file starts empty. Every change also goes to an edit history table (who,
+  when, what).
 - Several annotators: a colleague sends their `labels_<name>.sqlite`; dropped
   into the dataset folder, it shows as an extra read-only lane, to compare.
-  Export picks whose labels to write.
-- GT lane and pred lane always shown when present; the pred lane fades with
-  low confidence.
+- Export: choose whose annotation, and whether to fill the rest with GT
+  (annotation, else GT).
 - Classes per dataset in a small config: gull (10 classes, the colours of
   birdapp) and goose (the 10 `GOOSE_NAMES` of
   `bird-behavior/scripts/data/prepare_brent_goose_starts.py`), with keys 1-9,
   0. More classes can be added in the config.
-- Later: jump to the next disagreement (GT not equal to pred), next low
+- Later: jump to the next disagreement (annotation or GT not equal to pred), next low
   confidence, next unlabeled.
 
 ### Video
@@ -172,7 +190,7 @@ stays low; writes sorted by bird and time):
 | `seconds.parquet` | segment of 1 s | device, t, activity (spread of x, y, z) |
 | `pred.parquet` | predicted segment | device, t_start, t_end, label, confidence, model |
 | `gt.parquet` | GT bout from the CSV | device, t_start, t_end, label |
-| `labels_<annotator>.sqlite` | GT interval, and edit | device, t_start, t_end, label, annotator, time |
+| `labels_<annotator>.sqlite` | annotation interval, and edit | device, t_start, t_end, label, annotator, time |
 | `dataset.json` | | class set, sample rate, y range, source file |
 | `videos.csv` | video | optional |
 
@@ -183,10 +201,11 @@ stays low; writes sorted by bird and time):
   `YYYY-MM-DD HH:MM:SS` or ISO `...T...Z`; a header line is skipped. Record
   time = fix time + idx / 20 s.
 - No positions (goose `starts` file): map is empty, plots and annotation work.
-- Export: labels back to the 8-column `starts.csv` format and the 12/13-column
-  app format, so bird-behavior can train on them. fix_t and idx are kept, so
+- Export: the annotation (or annotation, else GT) in the label column of the
+  8-column `starts.csv` format and the GT column of the 12/13-column app
+  format, so bird-behavior can train on them. fix_t and idx are kept, so
   the export gives back the original rows.
-- Detail queries: records of one bird in a time range. Over about 20,000
+- IMU window queries: records of one bird in a time range. Over about 20,000
   records, the server sends min and max per pixel column instead (looks the
   same, stays fast).
 - Later: read Ornitela export files and the e-ecology database directly,
@@ -218,7 +237,7 @@ stays low; writes sorted by bird and time):
     importer.py         CSV -> dataset folder (DuckDB)
     dataset.py          queries: birds, bursts, fixes, records window,
                         downsampling, interpolated positions, population
-    labels.py           GT intervals in SQLite, one file per annotator:
+    labels.py           annotation intervals in SQLite, one file per annotator:
                         set, erase, undo, history
     export.py           labels -> starts.csv / app CSV
     classes.py          class sets: gull, goose (names, colours, keys)
@@ -237,9 +256,9 @@ session N, update `docs/status.md`, give the commit message.
 |---|---|---|---|
 | 0 | repo and env (done 2026-12-17, below) | repo, `CLAUDE.md`, `docs/design.md`, `docs/status.md`, env `bba` | 10 min |
 | 1 | data | pyproject, packages in `bba`; `import`, `info`; tests; import of the 1.6 GB file timed | 1.5 h |
-| 2 | viewer: time | server; navigator, period plot, detail IMU plot with squeezed gaps, GT/pred lanes, cursor, keys; read only | 2 h, may spill |
-| 3 | viewer: map | basemaps, focus track, coloured fixes, interpolated detail path, marker, click to jump | 1.5 h |
-| 4 | annotation | select, label keys, erase, accept pred, undo, autosave, export | 2 h |
+| 2 | viewer: time | server; navigator, overview plot, IMU plot (10 s default, adjustable) with squeezed gaps, annotation/GT/pred lanes, cursor, keys; read only | 2 h, may spill |
+| 3 | viewer: map | basemaps, focus track, coloured fixes, interpolated path of the IMU window, marker, click to jump | 1.5 h |
+| 4 | annotation | select, label keys, erase, copy pred / copy GT, undo, autosave, export | 2 h |
 | 5 | many birds | all-birds mode, trails, population at cursor time, Play | 1.5 h |
 | 6 | video | `videos.csv`, video panel, sync both ways, offset nudge | 1.5 h |
 | 7 | colleagues | INSTALL.md (Windows, macOS, Linux, as birdapp's), compare lane for another annotator's file, jump to disagreement / low confidence / unlabeled | 1.5 h |
@@ -276,7 +295,7 @@ low as these packages allow, since colleagues may have an older Python.
   erase / overlap / undo cases; API returns the records of a window, and the
   downsampled version above the limit.
 - Large file: import `simon/app_data.csv`, measure time and peak memory
-  (`/usr/bin/time -v`); a detail query under 100 ms.
+  (`/usr/bin/time -v`); an IMU window query under 100 ms.
 - In the browser, per session, a short checklist (e.g. session 2: scrub with
   the cursor, IMU follows without lag; gull bursts sit side by side with
   dividers; goose data looks continuous). Claude takes a screenshot with the

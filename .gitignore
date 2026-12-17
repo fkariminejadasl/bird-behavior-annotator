@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# Editor and local settings
+.vscode/
+.idea/
+.claude/settings.local.json
+.DS_Store
+
+# Data: dataset folders, label files and videos stay outside the repo.
+# Small test CSVs in examples/ are kept.
+*.parquet
+*.sqlite
+*.sqlite-journal
+*.duckdb
+*.duckdb.wal
+*.mp4
+*.webm
+*.mov
