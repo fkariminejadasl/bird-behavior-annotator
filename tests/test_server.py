@@ -105,8 +105,9 @@ def test_server(tmp_path):
     with running_app(folder) as url:
         kind, page = get(url + "/")
         assert "text/html" in kind and b"Bird behavior annotator" in page
-        kind, _ = get(url + "/static/js/app.js")
-        assert "javascript" in kind
+        for path in ["/static/js/app.js", "/static/vendor/maplibre/maplibre-gl.mjs"]:
+            kind, _ = get(url + path)
+            assert "javascript" in kind
         _, body = get(url + "/api/info")
         info = json.loads(body)
         assert info["birds"][0]["device"] == 6004 and info["altitude"]
@@ -119,6 +120,8 @@ def test_server(tmp_path):
             f"/api/burst?device=6004&t={start}",
             f"/api/overview?device=6004&start={start}&end={start + 86400000}",
             "/api/navigator?device=6004&buckets=100",
+            f"/api/track?device=6004&start={start}&end={start + 86400000}",
+            f"/api/burst_labels?device=6004&t={start}",
         ]:
             kind, _ = get(url + path)
             assert "json" in kind
@@ -138,3 +141,57 @@ def test_run_app_imports_once(tmp_path, monkeypatch):
     assert served[-1] == (folder, 8050, True)
     cli.main([str(csv)])  # imported already: not again
     assert (folder / "dataset.json").stat().st_mtime == stamp
+
+
+@pytest.fixture(scope="module")
+def with_positions(tmp_path_factory):
+    """Bird 1, four fixes of 20 records. A 00:00 at (52.0, 4.0): pred 5 on 12
+    records, then 6; B 00:05 at (52.1, 4.1): pred 2; C 01:00 at (0, 0), not a
+    position; D 02:00 at (52.2, 4.2): no pred."""
+    rows = []
+    fixes = [
+        ("2020-01-01 00:00:00", 52.0, 4.0, lambda i: 5 if i < 12 else 6),
+        ("2020-01-01 00:05:00", 52.1, 4.1, lambda i: 2),
+        ("2020-01-01 01:00:00", 0, 0, lambda i: 2),
+        ("2020-01-01 02:00:00", 52.2, 4.2, lambda i: -1),
+    ]
+    for fix, lat, lon, pred in fixes:
+        rows += [
+            [1, fix, i, -1, 0, 0, 1, 3.0, pred(i), 0.9, lat, lon] for i in range(20)
+        ]
+    tmp = tmp_path_factory.mktemp("pos")
+    import_csv(write_csv(tmp / "s.csv", rows), tmp / "ds", log=quiet)
+    return Dataset(tmp / "ds")
+
+
+def test_positions(with_positions):
+    ds = with_positions
+    t = np.array([T0, T0 + 950, T0 + 300_000, T0 + 3600_000, T0 + 7200_000 + 500])
+    lat, lon = ds.positions(1, t)
+    assert lat[0] == 52.0 and lon[0] == 4.0
+    # Between A and B, 5 min apart: on the straight line
+    assert lat[1] == pytest.approx(52.0 + 0.1 * 950 / 300_000)
+    assert lon[1] == pytest.approx(4.0 + 0.1 * 950 / 300_000)
+    assert lat[2] == pytest.approx(52.1)
+    # C has no position, and B and D are 115 min apart: none
+    assert np.isnan(lat[3])
+    # After D, the last fix: D's position, as it is 0.5 s away
+    assert (lat[4], lon[4]) == (52.2, 4.2)
+    w = ds.window(1, T0, 3)
+    assert len(w["lat"]) == len(w["t"]) and w["lat"][0] == 52.0
+
+
+def test_track_and_burst_labels(with_positions):
+    ds = with_positions
+    tr = ds.track(1, T0, T0 + 3 * 3600_000)
+    assert tr["t"] == [T0, T0 + 300_000, T0 + 7200_000]  # C left out
+    assert tr["pred"] == [5, 2, None]
+    assert tr["pred_mixed"] == [True, False, None]
+    assert tr["gt"] == [None, None, None]
+    assert ds.track(1, T0 + 60_000, T0 + 600_000)["t"] == [T0 + 300_000]
+    b = ds.burst_labels(1, T0)
+    assert (b["n_records"], b["lat"], b["speed"]) == (20, 52.0, 3.0)
+    assert [(r["label"], r["n_records"]) for r in b["pred"]] == [(5, 12), (6, 8)]
+    assert b["gt"] == []
+    assert ds.burst_labels(1, T0 + 1) is None
+    assert ds.info()["positions"]

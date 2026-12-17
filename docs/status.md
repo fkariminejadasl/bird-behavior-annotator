@@ -53,15 +53,30 @@ Imports (24 cores; DuckDB capped at 2 GB):
   - Large file, bird 243365 (124k fixes): a 10 s window 62-73 ms (it spans
     6 h of clock time), overview of the whole 3 months 35 ms, navigator 26 ms.
 
+- Session 3 (2026-12-17), map:
+  - MapLibre GL JS 6.22.0 (BSD-3-Clause) in `static/vendor/maplibre/`.
+  - The focus bird's track over the overview time; each fix coloured by
+    the most common label of its burst, a dark ring for more than one label,
+    grey for none; colour by best (GT, else pred), GT or pred. Hover: the
+    burst's labels as coloured blocks. Click a fix: the IMU window goes there.
+  - The IMU window's path: each record's position, interpolated between fixes
+    (`Dataset.positions`), drawn thick and coloured by label; the cursor as an
+    orange dot, which the map follows. Info panel: the position at the cursor.
+  - Basemaps: Light (Esri World Light Gray), OSM, Satellite (Esri), NL aerial
+    (PDOK, URL checked). CARTO Positron, planned, now needs an API key.
+  - No positions (goose): the map says so. No WebGL: the map says so.
+  - 26 tests; the browser self-test now also clicks a fix on the map,
+    reads a hover, switches colour and basemap (headless Chrome with
+    software WebGL). Screenshots checked on the four test files.
+
 ## Next
 
-- Session 3, viewer: map. See the session table in `docs/design.md`.
+- Session 4, annotation. See the session table in `docs/design.md`.
 
 ## Open points
 
 - On GitHub: fkariminejadasl/bird-behavior-annotator, branch main.
 - No example video yet (needed for session 6).
-- The PDOK aerial photo tile URL is to be checked in session 3.
 - Tested only on Python 3.15 with the newest packages. On Python 3.10, pip
   takes older versions (the newest need 3.11 or 3.12).
 - Simon's `app_data.csv` is a poor file (decided 2026-12-17): it is used only
@@ -70,10 +85,13 @@ Imports (24 cores; DuckDB capped at 2 GB):
   an index, 472,967 times in a second of its own just before the burst, so
   it shows as a 1-record burst; 116 bursts overlap the next one.
 - Fixes at latitude 0 and longitude 0 (664 in Simon's file) are kept in the
-  dataset; the map (session 3) must skip them.
-- Viewer: the annotation lane is empty until session 4. The top left holds
-  the map from session 3. Play moves only the cursor; with a video
-  (session 6) it will follow the video.
+  dataset, and left out of the map and of the positions.
+- Viewer: the annotation lane is empty until session 4. Play moves only the
+  cursor; with a video (session 6) it will follow the video.
+- Map: a track over 3 months of the busiest bird of Simon's file is 124k
+  fixes, 6.3 MB, 0.5 s from the server. Fine now; thin it out if it gets slow.
+- Map tiles are free services, used without a key: Esri (light, satellite),
+  OpenStreetMap, PDOK. They may change their terms, as CARTO did.
 - The page was checked in Chrome only (headless). Firefox, Safari and Edge
   are to be tried by the user and colleagues.
 - Goose file: 6,199 GT bouts, most of 20-80 records; that is what the file

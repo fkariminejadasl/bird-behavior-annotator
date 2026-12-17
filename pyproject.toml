@@ -36,6 +36,7 @@ bird_behavior_annotator = [
     "static/*.css",
     "static/js/*.js",
     "static/vendor/uplot/*",
+    "static/vendor/maplibre/*",
 ]
 
 # for linters

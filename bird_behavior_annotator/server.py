@@ -21,6 +21,7 @@ STATIC = Path(__file__).parent / "static"
 
 # Windows can map .js to text/plain, and browsers then refuse the scripts
 mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
 
 
@@ -61,6 +62,14 @@ def create_app(folder: Path) -> FastAPI:
         device: int, start: int, end: int, points: int = Query(2000, gt=0, le=20000)
     ):
         return ds.overview(device, start, end, points)
+
+    @app.get("/api/track")
+    def track(device: int, start: int, end: int):
+        return ds.track(device, start, end)
+
+    @app.get("/api/burst_labels")
+    def burst_labels(device: int, t: int):
+        return ds.burst_labels(device, t)
 
     @app.get("/api/navigator")
     def navigator(device: int, buckets: int = Query(1000, gt=0, le=5000)):

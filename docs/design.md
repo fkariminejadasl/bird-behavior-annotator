@@ -110,10 +110,12 @@ files without cutting them.
 ### Map
 
 - MapLibre GL (map library drawing on the graphics card, so thousands of
-  points stay smooth). Basemaps, one click to switch: light map (CARTO
-  Positron, behavior colours stand out), OpenStreetMap, satellite (Esri World
-  Imagery), NL aerial photos (PDOK Luchtfoto, 8-25 cm, Netherlands only; check
-  the tile URL when implementing). Tiles need internet.
+  points stay smooth). Basemaps, one click to switch: light map (Esri World
+  Light Gray, behavior colours stand out; data to zoom 16, enlarged beyond.
+  CARTO Positron, planned first, now asks for an API key), OpenStreetMap,
+  satellite (Esri World Imagery), NL aerial photos (PDOK Luchtfoto `Actueel_orthoHR`,
+  8 cm, Netherlands only, to zoom 21; tile URL checked 2026-12-17). Tiles need
+  internet.
 - **Birds**: focus bird only, or all birds. **Trail**: none (current position
   only), 1 h, 6 h, 1 day, whole overview. Default: focus bird, whole overview (as
   birdapp); with all birds, 1 h. Click a bird to make it the focus bird; click
@@ -125,8 +127,9 @@ files without cutting them.
   burst as small coloured blocks, not text.
 - **Where each record was** (interpolation): a record's position is
   interpolated in time between the fix before and the fix after it (linear, if
-  the fixes are at most 30 min apart). There is no gyroscope, so this is the
-  best guess. For the IMU window the interpolated path is drawn thick,
+  the fixes are at most 30 min apart; else the position of a fix at most 60 s
+  away). Fixes at latitude 0 and longitude 0 are left out. There is no
+  gyroscope, so this is the best guess. For the IMU window the interpolated path is drawn thick,
   coloured record by record. For goose bursts this shows where foraging turned
   into walking; for gull bursts of a few seconds it stays near the fix.
 - Population view: all birds at the cursor time, each dot coloured by its label

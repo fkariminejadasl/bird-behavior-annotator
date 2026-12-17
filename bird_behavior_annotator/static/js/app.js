@@ -6,6 +6,7 @@ import * as T from "./timefmt.js";
 import { ImuPlot } from "./imu.js";
 import { Overview } from "./overview.js";
 import { Navigator } from "./navigator.js";
+import { MapView } from "./map.js";
 
 const LENGTHS = [3, 5, 10, 20, 30, 60]; // s, the window length buttons
 const WHEEL_LENGTHS = [1, 2, 3, 5, 10, 20, 30, 60, 120, 300, 600];
@@ -24,6 +25,8 @@ const S = {
   yFixed: saved.yFixed ?? true,
   tz: saved.tz || "utc",
   ovLen: saved.ovLen || DAY,
+  basemap: saved.basemap || "light",
+  colorBy: saved.colorBy || "best",
   win: null, // the IMU window from the server
   cursor: null, // ms
   ovStart: 0,
@@ -31,10 +34,11 @@ const S = {
   playing: false,
 };
 let imu, overview, nav;
+let map = null; // none when the data has no positions
 
 function saveSettings() {
-  const { len, squeeze, yFixed, tz, ovLen } = S;
-  localStorage.setItem("bba-settings", JSON.stringify({ len, squeeze, yFixed, tz, ovLen }));
+  const { len, squeeze, yFixed, tz, ovLen, basemap, colorBy } = S;
+  localStorage.setItem("bba-settings", JSON.stringify({ len, squeeze, yFixed, tz, ovLen, basemap, colorBy }));
 }
 
 function placeKey() { return `bba-place:${S.info.source}`; }
@@ -86,6 +90,10 @@ async function loadWindow(start, cursor, follow) {
   S.win = w;
   S.cursor = w.t.length ? (cursor != null && cursor >= w.start && cursor < w.end ? cursor : w.start) : null;
   imu.setData(w, S.len, S.cursor);
+  if (map) {
+    map.setWindow(w);
+    map.setCursor(positionAt(S.cursor));
+  }
   $("imu-note").textContent = windowNote(w);
   if (w.t.length) {
     overview.setWindow(w.start, w.end);
@@ -121,12 +129,15 @@ async function setOverview(a, b) {
   S.ovEnd = a + len;
   nav.setRange(S.ovStart, S.ovEnd);
   const token = ++ovToken;
-  const ov = await get("/api/overview", {
-    device: S.bird.device, start: Math.round(S.ovStart), end: Math.round(S.ovEnd), points: 2000,
-  });
+  const range = { device: S.bird.device, start: Math.round(S.ovStart), end: Math.round(S.ovEnd) };
+  const [ov, track] = await Promise.all([
+    get("/api/overview", { ...range, points: 2000 }),
+    map ? get("/api/track", range) : null,
+  ]);
   if (token !== ovToken) return; // a newer one is on its way
   overview.setData(ov, S.ovStart, S.ovEnd);
   if (S.win && S.win.t.length) overview.setWindow(S.win.start, S.win.end);
+  if (map) map.setTrack(track);
 }
 
 function onRange(a, b) {
@@ -141,6 +152,7 @@ async function selectBird(device, place) {
   $("bird").value = String(device);
   const start = place ? place.start : S.bird.first;
   nav.setData(await get("/api/navigator", { device, buckets: nav.buckets() }));
+  if (map) map.fitted = false; // fit the map to the new bird's track
   const len = Math.min(S.ovLen, S.bird.last + 50 - S.bird.first);
   await setOverview(start - 0.1 * len, start + 0.9 * len);
   goTo(start, place ? place.cursor : null);
@@ -152,6 +164,14 @@ function chip(label) {
   if (label == null) return "&ndash;";
   const c = S.info.classes;
   return `<span class="chip" style="background:${c.colors[label] || "#ccc"}">${esc(c.names[label] ?? label)}</span>`;
+}
+
+// Where the bird was at time t: at the record at or before t, [lon, lat]
+function positionAt(t) {
+  const w = S.win;
+  if (!w || !w.lat || t == null) return null;
+  const i = Math.max(0, upperBound(w.t, t) - 1);
+  return w.lat[i] == null ? null : [w.lon[i], w.lat[i]];
 }
 
 function labelAt(list, t) {
@@ -177,6 +197,8 @@ function showInfo() {
       parts.push(pos ? `${fix.lat.toFixed(5)}, ${fix.lon.toFixed(5)}` : "no position");
       rows.push(["Fix", parts.join(" &middot; ")]);
     }
+    const where = positionAt(t);
+    if (where) rows.push(["Position", `${where[1].toFixed(6)}, ${where[0].toFixed(6)} <span class="muted">(between fixes)</span>`]);
     rows.push(["annotation", "&ndash; <span class='muted'>(labeling comes in session 4)</span>"]);
     rows.push(["GT", chip(labelAt(w.gt, t)?.label)]);
     const p = labelAt(w.pred, t);
@@ -255,6 +277,7 @@ function frame() {
     } else {
       imu.setCursorX(xd);
       S.cursor = imu.timeAt(xd);
+      if (map) map.setCursor(positionAt(S.cursor));
       if (now - infoShown > 200) showInfo();
     }
   }
@@ -329,9 +352,30 @@ function setupControls() {
     resizing = setTimeout(async () => {
       imu.resize();
       overview.resize();
+      if (map) map.resize();
       nav.setData(await get("/api/navigator", { device: S.bird.device, buckets: nav.buckets() }));
     }, 200);
   });
+}
+
+function makeMap() {
+  if (!S.info.positions) {
+    $("map").textContent = "No positions in this data, so no map.";
+    return null;
+  }
+  try {
+    return new MapView($("map"), S.info.classes, {
+      onJump: (t) => goTo(t, t),
+      onHover: (t) => get("/api/burst_labels", { device: S.bird.device, t }),
+      onSettings: (key, value) => { S[key] = value; saveSettings(); },
+      basemap: S.basemap,
+      colorBy: S.colorBy,
+    });
+  } catch (e) {
+    console.error(e);
+    $("map").textContent = `The map cannot start here (${e.message}). It needs WebGL in the browser.`;
+    return null;
+  }
 }
 
 async function init() {
@@ -343,12 +387,18 @@ async function init() {
     .map((b) => `<option value="${b.device}">${b.device} (${fmt(b.records)} records)</option>`)
     .join("");
   imu = new ImuPlot($("imu"), S.info.classes, {
-    onCursor: (t) => { S.cursor = t; showInfo(); savePlace(); },
+    onCursor: (t) => {
+      S.cursor = t;
+      if (map) map.setCursor(positionAt(t));
+      showInfo();
+      savePlace();
+    },
     onWheel,
   });
   imu.setY(S.yFixed, S.info.y_range);
   overview = new Overview({ onSeek: (t) => goTo(t), altitude: S.info.altitude });
   nav = new Navigator($("navigator"), S.info.classes.colors, { onRange });
+  map = makeMap();
   setupControls();
   markButtons();
   const place = JSON.parse(localStorage.getItem(placeKey()) || "null");
@@ -356,7 +406,7 @@ async function init() {
   await selectBird(known ? place.device : S.info.birds[0].device, known ? place : null);
   imu.resize(); // the layout is settled now
   // For the tests: http://127.0.0.1:8050/?selftest presses keys and checks
-  window.bba = { state: () => S, busy: () => busy || waiting != null, goTo, selectBird, imu, overview, nav };
+  window.bba = { state: () => S, busy: () => busy || waiting != null, goTo, selectBird, imu, overview, nav, map };
   if (location.search.includes("selftest")) import("./selftest.js").then((m) => m.selftest(window.bba));
 }
 

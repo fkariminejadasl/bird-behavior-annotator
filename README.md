@@ -3,8 +3,8 @@
 Annotate bird accelerometer (IMU) data record by record, with a map, GPS plots
 and video. A small web app that runs on your own computer.
 
-**In development.** Done: the viewer, read only (session 2). Next: the map,
-then labeling; see [docs/status.md](docs/status.md).
+**In development.** Done: the viewer with the map, read only (sessions 2-3).
+Next: labeling; see [docs/status.md](docs/status.md).
 
 ## Install
 
@@ -32,7 +32,8 @@ What the page shows, top to bottom:
 
 | part | what it does |
 |---|---|
-| info panel (right) | the moment at the cursor: time, fix, GT and pred labels |
+| map (left) | the bird's track in the overview time. Each fix is coloured by the most common label of its burst; a dark ring: more labels; grey: none. Hover a fix: its labels as coloured blocks. Click it: the IMU window goes there. The thick line is where the bird was during the IMU window, the orange dot the cursor |
+| info panel (right) | the moment at the cursor: time, fix, position, GT and pred labels |
 | whole recording | the bird's whole recording, coloured by GT, else pred. The box is the time of the overview (1 day at first): drag it, or its edges |
 | overview | GPS speed, altitude and activity in that time. The orange box is the IMU window: click or drag to move it |
 | IMU window | x, y, z of 10 s of data, with the annotation, GT and pred lanes above (pred paler where the confidence is low). Gaps between bursts are drawn as 0.5 s, with a dashed line: time to the next burst, its speed and altitude |
@@ -47,6 +48,12 @@ What the page shows, top to bottom:
 | Gaps squeezed / Real time | gaps drawn as 0.5 s, or in clock time |
 | y fixed / y auto | y axis -2.5 to 2.5 g, or fit to the window |
 | UTC / Local | times in UTC or Dutch time |
+| Light, OSM, Satellite, NL aerial (on the map) | the background map. NL aerial: 8 cm aerial photos, Netherlands only |
+| Colour (on the map) | colour the fixes by best (GT, else pred), GT or pred |
+| Fit (on the map) | show the whole track |
+
+The background maps need internet; without it the track still shows. A data
+set without positions (as the goose file) has no map.
 
 The browser remembers these settings, and where you were in each dataset.
 
@@ -111,6 +118,10 @@ Shipped in `bird_behavior_annotator/static/vendor/`, so no internet is needed:
 | library | version | licence |
 |---|---|---|
 | [uPlot](https://github.com/leeoniya/uPlot) (plots) | 1.6.32 | MIT, in `vendor/uplot/LICENSE` |
+| [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (map) | 6.22.0 | BSD-3-Clause, in `vendor/maplibre/LICENSE.txt` |
+
+Background maps, from free tile services: Esri World Light Gray and World
+Imagery, OpenStreetMap, PDOK Luchtfoto. Their credits show on the map.
 
 ## For developers
 

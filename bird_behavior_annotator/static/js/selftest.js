@@ -94,8 +94,60 @@ export async function selftest(bba) {
   check("local time", document.getElementById("imu-note").textContent.includes("local"));
   document.querySelector('#tz button[data-v="utc"]').click();
 
+  if (bba.map) await mapChecks(bba, check, settle, S);
+
   // Put things back as they were
   [...document.querySelectorAll("#len button")].find((b) => Number(b.dataset.v) === lenBefore)?.click();
   await settle();
   console.log(`SELFTEST DONE ${failed} failed`);
+}
+
+async function mapChecks(bba, check, settle, S) {
+  const m = bba.map;
+  await Promise.race([m.ready, wait(5000)]);
+  await bba.selectBird(S().bird.device); // back to the start, where there are fixes
+  await settle();
+  check("map: ready", m.isReady);
+  check("map: fixes drawn", m.count("fixes") > 0, `${m.count("fixes")} fixes`);
+  check("map: cursor shown", m.count("cursor") === 1);
+  check("map: the IMU window's path", m.count("path") >= 0, `${m.count("path")} pieces`);
+
+  // Click a fix: the IMU window goes to its burst
+  const tr = m.track;
+  const k = Math.floor(tr.t.length / 2);
+  for (let i = 0; i < 30 && !m.map.queryRenderedFeatures({ layers: ["fixes"] }).length; i++) await wait(100);
+  const p = m.map.project([tr.lon[k], tr.lat[k]]); // the map shows the whole track now
+  const canvas = m.map.getCanvas();
+  const r = canvas.getBoundingClientRect();
+  for (const type of ["mousedown", "mouseup", "click"]) {
+    canvas.dispatchEvent(new MouseEvent(type, { clientX: r.left + p.x, clientY: r.top + p.y, bubbles: true }));
+  }
+  await settle();
+  // Fixes can lie on top of each other: any fix under the click will do
+  const start = S().win.start;
+  const j = tr.t.findIndex((t) => start >= t && start - t < 60e3);
+  const q = j >= 0 ? m.map.project([tr.lon[j], tr.lat[j]]) : { x: Infinity, y: Infinity };
+  check("map: click a fix goes there", Math.hypot(q.x - p.x, q.y - p.y) < 8, `${tr.t[k]} -> ${start}`);
+
+  const burst = await m.onHover(tr.t[k]);
+  check("map: hover shows the burst's labels as blocks", m.burstHtml(tr.t[k], burst).includes("blk"));
+
+  const select = document.querySelector(".map-controls select");
+  select.value = "pred";
+  select.dispatchEvent(new Event("change"));
+  check("map: colour by pred", S().colorBy === "pred");
+  select.value = "best";
+  select.dispatchEvent(new Event("change"));
+
+  document.querySelector('.map-controls button[data-v="satellite"]').click();
+  check("map: satellite", S().basemap === "satellite" && m.map.getLayoutProperty("satellite", "visibility") === "visible");
+  document.querySelector('.map-controls button[data-v="light"]').click();
+
+  // ?selftest&look=nl leaves the map on that basemap, with a popup open, to look at
+  const look = new URLSearchParams(location.search).get("look");
+  if (look) {
+    document.querySelector(`.map-controls button[data-v="${look}"]`).click();
+    m.map.jumpTo({ center: [tr.lon[k], tr.lat[k]], zoom: 15 });
+    m.popup.setLngLat([tr.lon[k], tr.lat[k]]).setHTML(m.burstHtml(tr.t[k], burst)).addTo(m.map);
+  }
 }

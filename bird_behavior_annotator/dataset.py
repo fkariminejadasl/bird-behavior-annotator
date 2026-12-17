@@ -25,6 +25,9 @@ VALID_POSITION = "lat IS NOT NULL AND lon IS NOT NULL AND NOT (lat = 0 AND lon =
 MAX_POINTS = 20_000  # more records in a window: min and max per bucket instead
 BUCKETS = 2_000  # buckets of a downsampled window
 FIRST_SPAN_MS = 60_000  # clock time read first to fill a window; grows x8
+INTERP_MS = 30 * 60_000  # fixes further apart: no position in between
+NEAR_MS = 60_000  # else a record takes the position of a fix this near
+LABEL_SETS = ["gt", "pred"]
 
 
 def to_ms(dt) -> int:
@@ -118,6 +121,7 @@ class Dataset:
             "sample_rate": self.meta["sample_rate"],
             "y_range": self.meta["y_range"],
             "altitude": self.meta["source"]["columns"] == 13,
+            "positions": any(b["with_position"] for b in birds),
             "classes": {
                 "name": c.name,
                 "names": list(c.names),
@@ -173,6 +177,7 @@ class Dataset:
             WHERE device = ? AND t >= epoch_ms(?) AND t <= epoch_ms(?)""",
             [device, int(r["f"].min()), int(r["f"].max())],
         )
+        lat, lon = self.positions(device, r["t"])
         return {
             "device": device,
             "start": t0,
@@ -186,10 +191,102 @@ class Dataset:
             "ax": _list(r["x"]),
             "ay": _list(r["y"]),
             "az": _list(r["z"]),
+            "lat": _list(np.round(lat, 7)),
+            "lon": _list(np.round(lon, 7)),
             "fixes": fixes,
             "gt": self._intervals("gt", device, t0, t1),
             "pred": self._intervals("pred", device, t0, t1),
         }
+
+    def positions(self, device: int, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Where the bird was at each time (ms): linear in time between the fix
+        before and the fix after, if at most 30 min apart; else at a fix at most
+        60 s away; else NaN. Fixes without a position are left out."""
+        t = np.asarray(t, dtype=np.int64)
+        lat = np.full(len(t), np.nan)
+        lon = np.full(len(t), np.nan)
+        if not len(t):
+            return lat, lon
+        fx = self._query(
+            f"""
+            SELECT epoch_ms(t) AS t, lat, lon FROM fixes
+            WHERE device = ? AND t >= epoch_ms(?) AND t <= epoch_ms(?)
+                AND {VALID_POSITION}
+            ORDER BY t""",
+            [device, int(t.min()) - INTERP_MS, int(t.max()) + INTERP_MS],
+        ).fetchnumpy()
+        ft, flat, flon = fx["t"], np.asarray(fx["lat"]), np.asarray(fx["lon"])
+        if not len(ft):
+            return lat, lon
+        i = np.searchsorted(ft, t, side="right") - 1  # the fix at or before
+        a = np.clip(i, 0, len(ft) - 1)
+        b = np.clip(i + 1, 0, len(ft) - 1)  # the fix after
+        has_a, has_b = i >= 0, i + 1 < len(ft)
+        both = has_a & has_b & (ft[b] - ft[a] <= INTERP_MS)
+        f = np.where(both, (t - ft[a]) / np.maximum(ft[b] - ft[a], 1), 0.0)
+        lat = np.where(both, flat[a] + f * (flat[b] - flat[a]), np.nan)
+        lon = np.where(both, flon[a] + f * (flon[b] - flon[a]), np.nan)
+        near_a = ~both & has_a & (t - ft[a] <= NEAR_MS)
+        near_b = ~both & ~near_a & has_b & (ft[b] - t <= NEAR_MS)
+        for near, k in [(near_a, a), (near_b, b)]:
+            lat[near], lon[near] = flat[k][near], flon[k][near]
+        return lat, lon
+
+    def track(self, device: int, start: int, end: int) -> dict:
+        """The fixes with a position from start to end, each with the most
+        common GT and pred label of its burst, and whether it has more labels."""
+        params = [device, start, end]
+        joins, cols = "", ""
+        for name in LABEL_SETS:
+            # Each run of labels belongs to the burst it starts in
+            joins += f"""
+            LEFT JOIN (
+                SELECT fix_t, arg_max(label, n) AS label, count(*) > 1 AS mixed
+                FROM (
+                    SELECT b.fix_t, r.label, sum(r.n_records) AS n
+                    FROM (SELECT * FROM {name} WHERE device = ?
+                          AND t_start >= epoch_ms(?)
+                          AND t_start < epoch_ms(?) + INTERVAL 1 HOUR) r
+                    ASOF JOIN (SELECT * FROM bursts WHERE device = ?) b
+                        ON r.t_start >= b.t_start
+                    GROUP BY b.fix_t, r.label)
+                GROUP BY fix_t) {name} ON {name}.fix_t = f.t"""
+            cols += f", {name}.label AS {name}, {name}.mixed AS {name}_mixed"
+            params += [device, start, end, device]
+        data = self._query(
+            f"""
+            SELECT epoch_ms(f.t) AS t, f.lat, f.lon{cols}
+            FROM (SELECT * FROM fixes WHERE device = ? AND t >= epoch_ms(?)
+                  AND t < epoch_ms(?) AND {VALID_POSITION}) f
+            {joins}
+            ORDER BY f.t""",
+            params,
+        ).fetchnumpy()
+        return {k: _list(v) for k, v in data.items()}
+
+    def burst_labels(self, device: int, fix_ms: int) -> dict | None:
+        """The burst of one fix: its GT and pred runs, in time order."""
+        rows = self._rows(
+            """
+            SELECT epoch_ms(b.t_start) AS t_start, epoch_ms(b.t_end) AS t_end,
+                b.n_records, f.speed, f.alt, f.lat, f.lon
+            FROM bursts b JOIN fixes f ON f.device = b.device AND f.t = b.fix_t
+            WHERE b.device = ? AND b.fix_t = epoch_ms(?)""",
+            [device, fix_ms],
+        )
+        if not rows:
+            return None
+        burst = rows[0]
+        for name in LABEL_SETS:
+            extra = ", confidence" if name == "pred" else ""
+            burst[name] = self._rows(
+                f"""
+                SELECT label, n_records{extra} FROM {name}
+                WHERE device = ? AND t_start >= epoch_ms(?) AND t_start < epoch_ms(?)
+                ORDER BY t_start""",
+                [device, burst["t_start"], burst["t_end"]],
+            )
+        return burst
 
     def _intervals(self, name: str, device: int, start: int, end: int) -> list:
         extra = ", confidence" if name == "pred" else ""

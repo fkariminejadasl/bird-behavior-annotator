@@ -22,7 +22,8 @@ def test_selftest_in_chrome(tmp_path):
             [
                 CHROME,
                 "--headless=new",
-                "--disable-gpu",
+                "--use-angle=swiftshader",  # WebGL without a graphics card, for the map
+                "--enable-unsafe-swiftshader",
                 "--no-first-run",
                 f"--user-data-dir={tmp_path / 'profile'}",
                 "--window-size=1500,950",
@@ -38,4 +39,8 @@ def test_selftest_in_chrome(tmp_path):
         )
     lines = [line for line in out.stderr.splitlines() if "SELFTEST" in line]
     assert any("SELFTEST DONE 0 failed" in line for line in lines), "\n".join(lines)
+    # The example has positions, so the map ran its checks too
+    assert any("SELFTEST ok map: click a fix" in line for line in lines), "\n".join(
+        lines
+    )
     assert not [line for line in out.stderr.splitlines() if "Uncaught" in line]
