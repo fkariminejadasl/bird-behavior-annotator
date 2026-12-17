@@ -15,6 +15,6 @@
 
 ## Open points
 
-- No GitHub repo yet.
+- On GitHub: fkariminejadasl/bird-behavior-annotator, branch main.
 - No example video yet (needed for session 6).
 - The PDOK aerial photo tile URL is to be checked in session 3.
