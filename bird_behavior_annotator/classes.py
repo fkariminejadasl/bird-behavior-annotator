@@ -1,7 +1,7 @@
 """Class sets: the behavior names, colours and keys of each kind of bird.
 
-A label is a class code, 0 to 9. The key that sets it is code + 1, and 0 for
-code 9, so the keys run 1, 2, ..., 9, 0 along the row of buttons.
+A label is a class code, 0 to 9, as in the CSV files. The key that sets it is
+the code itself, so the number on a button, the key and the file agree.
 """
 
 from dataclasses import dataclass
@@ -14,8 +14,8 @@ class ClassSet:
     colors: tuple[str, ...]
 
     def key(self, code: int) -> str:
-        """The keyboard key of a class code: 1-9, then 0."""
-        return str((code + 1) % 10)
+        """The keyboard key of a class code: the code."""
+        return str(code)
 
     def label_name(self, code: int) -> str:
         if 0 <= code < len(self.names):

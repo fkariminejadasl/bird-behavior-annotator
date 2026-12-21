@@ -66,7 +66,10 @@ export class Overview {
         padding: [10, 16, 0, 0],
         scales: { x: { time: true, range: () => [self.start, self.end] } },
         axes: [
-          { show: last, size: AXIS_H, space: 70, values: (u, splits) => splits.map((v) => self.tick(v)) },
+          {
+            show: last, size: AXIS_H, space: 70,
+            values: (u, splits, ai, space, incr) => splits.map((v) => self.tick(v, incr)),
+          },
           { size: 78, space: 22, ticks: { size: 3 } },
         ],
         series: [{}, { label: s.label, stroke: s.color, width: 1 }],
@@ -97,9 +100,11 @@ export class Overview {
     if (this.data) this.setData(this.data, this.start, this.end);
   }
 
-  // Clock time; with the date over more than 2 days
-  tick(v) {
-    return this.end - this.start > 2 * 86400e3 ? T.dateTime(v).slice(5, 16) : T.clock(v).slice(0, 5);
+  // Clock time, as fine as the ticks are apart; with the date over 2 days
+  tick(v, incr) {
+    if (this.end - this.start > 2 * 86400e3) return T.dateTime(v).slice(5, 16);
+    if (incr >= 60e3) return T.clock(v).slice(0, 5);
+    return incr >= 1e3 ? T.clock(v) : T.clock(v, 1);
   }
 
   seek(u, e) {

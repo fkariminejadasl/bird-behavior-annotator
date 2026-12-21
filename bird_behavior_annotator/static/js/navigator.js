@@ -2,7 +2,7 @@
 // is coloured by the annotation, else the GT label, else the pred label, else
 // grey. The box is the
 // time shown in the overview: drag it, or its edges; click elsewhere to move
-// it there.
+// it there; the mouse wheel makes it longer or shorter.
 
 import * as T from "./timefmt.js";
 
@@ -24,6 +24,19 @@ export class Navigator {
     canvas.addEventListener("mousemove", (e) => this.hover(e));
     window.addEventListener("mousemove", (e) => this.drag(e));
     window.addEventListener("mouseup", () => this.up());
+    canvas.addEventListener("wheel", (e) => this.wheel(e), { passive: false });
+  }
+
+  // Mouse wheel: the box 1.5 times longer (down) or shorter (up), same middle
+  wheel(e) {
+    if (!this.nav || !e.deltaY) return;
+    e.preventDefault();
+    const mid = (this.a + this.b) / 2;
+    const len = Math.max(MIN_MS, (this.b - this.a) * (e.deltaY > 0 ? 1.5 : 1 / 1.5));
+    this.place(mid - len / 2, mid + len / 2);
+    this.draw();
+    clearTimeout(this.wheelEnd);
+    this.wheelEnd = setTimeout(() => this.onRange(this.a, this.b), 300);
   }
 
   buckets() {
@@ -91,6 +104,8 @@ export class Navigator {
 
   where(px) {
     const x0 = this.tx(this.a), x1 = this.tx(this.b);
+    // A box a few pixels wide (1 day of 2 years) is moved, not resized by mistake
+    if (x1 - x0 < 3 * EDGE) return px >= x0 - EDGE && px <= x1 + EDGE ? "move" : "outside";
     if (Math.abs(px - x0) <= EDGE) return "left";
     if (Math.abs(px - x1) <= EDGE) return "right";
     if (px > x0 && px < x1) return "move";

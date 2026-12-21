@@ -76,7 +76,7 @@ Imports (24 cores; DuckDB capped at 2 GB):
   - On the page: the name asked once (kept in the browser, shown in the
     header, can be changed); select by drag on the IMU plot (whole records,
     or whole seconds), double-click (the burst), Shift+drag on the overview
-    (a long stretch); label keys 1-9, 0 and buttons with the class colours;
+    (a long stretch); label keys 0-9 and buttons with the class colours;
     Delete, G (copy GT), P (copy pred), Ctrl+Z, Esc; a status line says what
     was saved. The annotation lane, info panel, navigator and map show the
     labels; the map can colour by annotation.
@@ -92,6 +92,13 @@ Imports (24 cores; DuckDB capped at 2 GB):
   - Large file, bird 243365: labeling 10 s or a whole day (2,037 records,
     194 runs) 21-22 ms; undo 22 ms; map track of 3 months with labels 118 ms;
     export of all 11,441,908 records 11 s, at most 2.4 GB of memory.
+  - After the user's test (2026-12-21): the label keys are now the class
+    codes, 0-9 (they were 1-9, 0: the button "3 Soar" was written as 2 in
+    the export, which looked wrong); the info panel shows code and name. The
+    overview's time labels show seconds when it spans minutes (all read
+    "00:00" before). A navigator box only a few pixels wide (1 day of a
+    2-year recording) is moved when grabbed, no longer shrunk by mistake;
+    the mouse wheel over the navigator makes the box longer or shorter.
 
 ## Next
 
@@ -113,8 +120,7 @@ Imports (24 cores; DuckDB capped at 2 GB):
   dataset, and left out of the map and of the positions.
 - Play moves only the cursor; with a video (session 6) it will follow it.
 - Dataset folders made before 2026-12-21 (layout 1) must be imported again,
-  with `--force`; label files are kept. In the scratch folder, `try_goose` is
-  such a folder (the four `ds_*` ones are done).
+  with `--force`; label files are kept. All in the scratch folder are done.
 - Headless Chrome runs no animation frames, so the self-test cannot drive
   uPlot's own drag; it hands the drag range to the page instead. A real drag
   is to be tried by hand.

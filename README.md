@@ -34,7 +34,7 @@ What the page shows, top to bottom:
 |---|---|
 | map (left) | the bird's track in the overview time. Each fix is coloured by the most common label of its burst; a dark ring: more labels; grey: none. Hover a fix: its labels as coloured blocks. Click it: the IMU window goes there. The thick line is where the bird was during the IMU window, the orange dot the cursor |
 | info panel (right) | the moment at the cursor: time, fix, position, your label, GT and pred labels |
-| whole recording | the bird's whole recording, coloured by your label, else GT, else pred. The box is the time of the overview (1 day at first): drag it, or its edges |
+| whole recording | the bird's whole recording, coloured by your label, else GT, else pred. The box is the time of the overview (1 day at first): drag it, or its edges; the mouse wheel over it makes it longer or shorter |
 | overview | GPS speed, altitude and activity in that time. The orange box is the IMU window: click or drag to move it |
 | IMU window | x, y, z of 10 s of data, with the annotation, GT and pred lanes above (pred paler where the confidence is low). Gaps between bursts are drawn as 0.5 s, with a dashed line: time to the next burst, its speed and altitude |
 
@@ -66,12 +66,13 @@ history of every change (who, when, what).
 1. Select records: drag over them in the IMU plot. Double-click: the whole
    burst. Shift+drag in the overview: a long stretch, many bursts at once.
    Snap `record` (default) selects whole records, `1 s` whole seconds.
-2. Press a number key (1-9, 0, as on the buttons of the Label bar), or click
-   a button. The annotation lane shows the label.
+2. Press a number key (0-9, as on the buttons of the Label bar), or click a
+   button. The annotation lane shows the label. The number is the class code
+   that goes into the export, as in the imported CSV: 2 is Soar.
 
 | key or button | action |
 |---|---|
-| 1-9, 0 | label the selection |
+| 0-9 | label the selection |
 | Delete, Erase | erase the labels in the selection |
 | G, Copy GT | the GT labels become yours in the selection (unlabeled where GT has none) |
 | P, Copy pred | the same with the pred labels |

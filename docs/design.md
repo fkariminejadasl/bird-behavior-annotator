@@ -165,8 +165,10 @@ files without cutting them.
   (annotation, else GT).
 - Classes per dataset in a small config: gull (10 classes, the colours of
   birdapp) and goose (the 10 `GOOSE_NAMES` of
-  `bird-behavior/scripts/data/prepare_brent_goose_starts.py`), with keys 1-9,
-  0. More classes can be added in the config.
+  `bird-behavior/scripts/data/prepare_brent_goose_starts.py`), with keys 0-9:
+  the class code, as in the CSV files (changed from keys 1-9, 0 on
+  2026-12-21: a button "3 Soar" was written as 2 in the export, which
+  confused). More classes can be added in the config.
 - Later: jump to the next disagreement (annotation or GT not equal to pred), next low
   confidence, next unlabeled.
 

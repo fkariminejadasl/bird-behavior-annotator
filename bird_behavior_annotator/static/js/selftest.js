@@ -89,6 +89,19 @@ export async function selftest(bba) {
   check("navigator drag moves the overview", whole || S().ovStart !== a0,
     whole ? "(the box is the whole recording)" : `${a0} -> ${S().ovStart}`);
 
+  // Mouse wheel on the navigator: a longer box
+  const len0 = S().ovEnd - S().ovStart;
+  canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true }));
+  await wait(400);
+  await settle();
+  const len1 = S().ovEnd - S().ovStart;
+  canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }));
+  await wait(400);
+  await settle();
+  const len2 = S().ovEnd - S().ovStart;
+  check("mouse wheel on the navigator: shorter, longer", len1 < len0 && len2 > len1,
+    `${len0} -> ${len1} -> ${len2}`);
+
   document.querySelector('#tz button[data-v="local"]').click();
   await settle();
   check("local time", document.getElementById("imu-note").textContent.includes("local"));
@@ -189,10 +202,10 @@ async function labelChecks(bba, check, settle, S) {
   check(`drag on the IMU plot selects whole records${frames ? "" : " (no frames: drag handed over)"}`,
     sel && sel.t0 === w.t[i0] && sel.t1 > sel.t0, JSON.stringify(sel));
 
-  press("1");
+  press("0");
   await busy();
   let ann = S().win.ann;
-  check("key 1 labels the selection", ann.length > 0 && ann.every((a) => a.label === 0)
+  check("key 0 labels the selection 0", ann.length > 0 && ann.every((a) => a.label === 0)
     && ann[0].t_start === sel.t0, JSON.stringify(ann));
   check("then no selection", S().sel === null);
   check("the info panel shows the label", document.getElementById("info").textContent.includes(

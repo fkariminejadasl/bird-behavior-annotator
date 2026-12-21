@@ -174,7 +174,7 @@ async function selectBird(device, place) {
 function chip(label) {
   if (label == null) return "&ndash;";
   const c = S.info.classes;
-  return `<span class="chip" style="background:${c.colors[label] || "#ccc"}">${esc(c.names[label] ?? label)}</span>`;
+  return `<span class="chip" style="background:${c.colors[label] || "#ccc"}">${label} ${esc(c.names[label] ?? "")}</span>`;
 }
 
 // Where the bird was at time t: at the record at or before t, [lon, lat]
