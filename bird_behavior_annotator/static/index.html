@@ -67,6 +67,9 @@
     <button data-v="fixed" title="Same y range in every window">y fixed</button><button data-v="auto" title="y range fits the window">y auto</button>
   </span>
   <button id="play" title="Space">&#9654; Play</button>
+  <select id="speed" title="Play speed. 1x: the IMU data, at clock speed. x60 to x3600: clock time, faster; with all birds on the map, the whole group moves">
+    <option value="1">1x</option><option value="60">x60</option><option value="600">x600</option><option value="3600">x3600</option>
+  </select>
   <span class="keys" title="&larr; &rarr;: half a window back, on&#10;Shift+&larr; &rarr;: previous, next burst&#10;Space: play&#10;Mouse wheel on the IMU plot: window length&#10;Click the IMU plot: cursor&#10;Drag on the IMU plot: select records; Shift+drag on the overview: a long stretch&#10;Double-click the IMU plot: select the burst&#10;0-9: label the selection (the class code)&#10;Delete: erase it&#10;G, P: copy GT, pred into it&#10;Ctrl+Z: undo&#10;Esc: no selection">Keys: hover here</span>
 </footer>
 

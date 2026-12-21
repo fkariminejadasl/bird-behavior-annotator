@@ -100,10 +100,29 @@ Imports (24 cores; DuckDB capped at 2 GB):
     2-year recording) is moved when grabbed, no longer shrunk by mistake;
     the mouse wheel over the navigator makes the box longer or shorter.
 
+- Session 5 (2026-12-21), many birds:
+  - Map: one bird or all birds. All birds: each bird where it was at the
+    cursor time, coloured by the label of its last fix (if at most 30 min
+    before), the focus bird with a black ring, each with its trail; hover a
+    bird for its number and label, click it to make it the focus bird; Fit
+    shows them all.
+  - Trail: none, 1 h, 6 h, 1 day or the whole overview, kept per mode (at
+    first: whole overview for one bird, 1 h for all birds).
+  - Play speed 1x (the IMU data, as before), x60, x600, x3600 (clock time;
+    the map moves, the IMU window follows). The info panel says when the
+    cursor is between bursts.
+  - `Dataset.population` and `/api/population`; `fix_labels` now serves the
+    track of one bird and the fixes of all birds.
+  - 42 tests; the browser self-test now switches to all birds, changes the
+    trail, plays at x3600 and clicks another bird. On Simon's file: 15 birds
+    at the cursor time, x3600 moved the cursor 88 min in 1.5 s, a click on
+    another bird made it the focus bird.
+
 ## Next
 
-- Session 5, many birds: all-birds mode, trails, population at the cursor
-  time, Play. See the session table in `docs/design.md`.
+- Session 6, video: `videos.csv`, video panel, sync both ways, offset
+  nudge. See the session table in `docs/design.md`. Needs an example video
+  (any short MP4 will do to start).
 
 ## Open points
 
@@ -118,7 +137,7 @@ Imports (24 cores; DuckDB capped at 2 GB):
   it shows as a 1-record burst; 116 bursts overlap the next one.
 - Fixes at latitude 0 and longitude 0 (664 in Simon's file) are kept in the
   dataset, and left out of the map and of the positions.
-- Play moves only the cursor; with a video (session 6) it will follow it.
+- Play does not follow a video yet (session 6).
 - Dataset folders made before 2026-12-21 (layout 1) must be imported again,
   with `--force`; label files are kept. All in the scratch folder are done.
 - Headless Chrome runs no animation frames, so the self-test cannot drive

@@ -123,6 +123,7 @@ def test_server(tmp_path):
             "/api/navigator?device=6004&buckets=100",
             f"/api/track?device=6004&start={start}&end={start + 86400000}",
             f"/api/burst_labels?device=6004&t={start}",
+            f"/api/population?t={start}&start={start - 3600000}",
         ]:
             kind, _ = get(url + path)
             assert "json" in kind
@@ -258,3 +259,33 @@ def test_labeling_through_the_server(tmp_path):
         )
         assert code == 400 and "letters" in r["detail"]
     assert (folder / "labels_me.sqlite").exists()
+
+
+def test_population(tmp_path):
+    """Bird 1: fixes at 00:00 (52.0, 4.0) and 00:05 (52.1, 4.1), pred 5; bird
+    2: fixes at 00:00 (53.0, 5.0) and 02:00 (53.2, 5.2), pred 3."""
+    rows = []
+    for device, fix, lat, lon, pred in [
+        (1, "2020-01-01 00:00:00", 52.0, 4.0, 5),
+        (1, "2020-01-01 00:05:00", 52.1, 4.1, 5),
+        (2, "2020-01-01 00:00:00", 53.0, 5.0, 3),
+        (2, "2020-01-01 02:00:00", 53.2, 5.2, 3),
+    ]:
+        rows += [
+            [device, fix, i, -1, 0, 0, 1, 1.0, pred, 0.9, lat, lon] for i in range(20)
+        ]
+    import_csv(write_csv(tmp_path / "s.csv", rows), tmp_path / "ds", log=quiet)
+    ds = Dataset(tmp_path / "ds")
+    t = T0 + 150_000  # 00:02:30
+    pop = ds.population(t, t - 3600_000)
+    assert (pop["t"], pop["start"]) == (t, t - 3600_000)
+    one, two = pop["birds"]
+    # Bird 1: halfway between its fixes; bird 2: its fixes are 2 h apart, so
+    # at its fix of 2.5 min before
+    assert (one["device"], one["lat"], one["lon"]) == (1, pytest.approx(52.05), 4.05)
+    assert (two["device"], two["lat"], two["lon"]) == (2, 53.0, 5.0)
+    # Their fixes up to t, with labels
+    assert one["fixes"]["t"] == [T0] and one["fixes"]["pred"] == [5]
+    assert two["fixes"]["pred"] == [3]
+    # At 01:00 neither bird has a fix within 30 min
+    assert ds.population(T0 + 3600_000, T0)["birds"] == []

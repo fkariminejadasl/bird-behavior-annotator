@@ -133,7 +133,14 @@ files without cutting them.
   coloured record by record. For goose bursts this shows where foraging turned
   into walking; for gull bursts of a few seconds it stays near the fix.
 - Population view: all birds at the cursor time, each dot coloured by its label
-  at that moment; a Play button moves time (x60 to x3600).
+  at that moment; a Play button moves time (x60 to x3600). The label at a
+  moment is that of the bird's last fix, if at most 30 min before; the
+  position is interpolated as for records, but also taken from a fix up to
+  30 min away; birds without a fix within 30 min are left out. One query for
+  all birds (`Dataset.population`, 25-37 ms on Simon's 15 birds).
+- Play at 1x moves the cursor through the IMU data (gaps squeezed); faster, it
+  moves in clock time, also between bursts, and the IMU window jumps to the
+  next data when the cursor passes its end.
 
 ### Annotation
 

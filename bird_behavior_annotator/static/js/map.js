@@ -2,9 +2,13 @@
 // most common label of its burst (a dark ring: more than one label), the path
 // of the IMU window record by record, and the cursor. Hover a fix to see the
 // labels of its burst; click it to go there.
+//
+// All birds: each bird where it was at the cursor time, coloured by the label
+// of its last fix, with its trail; click a bird to make it the focus bird.
 
 import * as maplibregl from "../vendor/maplibre/maplibre-gl.mjs";
 import * as T from "./timefmt.js";
+import { lowerBound, upperBound } from "./api.js";
 
 const OSM = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 const BASEMAPS = [
@@ -32,20 +36,43 @@ const BASEMAPS = [
   },
 ];
 const COLOR_BY = [["best", "best"], ["ann", "annotation"], ["gt", "GT"], ["pred", "pred"]];
+const BIRDS = [["one", "one bird"], ["all", "all birds"]];
+// The trail behind the cursor: [value, name, ms]; overview: all its time
+const TRAILS = [
+  ["none", "none", 0], ["1h", "1 h", 3600e3], ["6h", "6 h", 6 * 3600e3],
+  ["1d", "1 day", 86400e3], ["overview", "overview", null],
+];
+const TRAIL_DEFAULT = { one: "overview", all: "1h" };
+const NEAR_MS = 30 * 60e3; // a bird's label now: its last fix, if at most this before
 const UNLABELED = "#9e9e9e";
 const TRACK_GAP_MS = 30 * 60e3; // the track line breaks between fixes further apart
 const GAP_MS = 500; // the window path breaks at gaps between bursts
 
 const collection = (features) => ({ type: "FeatureCollection", features });
+const point = (coordinates, properties) => ({ type: "Feature", properties, geometry: { type: "Point", coordinates } });
+// The labels of fix i: {ann, gt, pred}, each [label, more than one]
+const labelsOf = (f, i) => ({
+  ann: f.ann ? [f.ann[i], f.ann_mixed[i]] : null,
+  gt: [f.gt[i], f.gt_mixed[i]],
+  pred: [f.pred[i], f.pred_mixed[i]],
+});
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 export class MapView {
-  constructor(el, classes, { onJump, onHover, onSettings, basemap, colorBy }) {
+  constructor(el, classes, settings) {
+    const { onJump, onHover, onSettings, onPickBird, onChange, basemap, colorBy } = settings;
     this.el = el;
     this.classes = classes;
-    this.onJump = onJump;
-    this.onHover = onHover;
+    this.onJump = onJump; // (t): go to this fix of the focus bird
+    this.onHover = onHover; // (t, device): the labels of a burst
     this.onSettings = onSettings;
+    this.onPickBird = onPickBird; // (device, t): make it the focus bird
+    this.onChange = onChange; // birds or trail changed: all birds to fetch again
+    this.mode = settings.birds === "all" ? "all" : "one";
+    this.trails = { one: settings.trailOne || TRAIL_DEFAULT.one, all: settings.trailAll || TRAIL_DEFAULT.all };
+    this.time = null; // the cursor time, for the trail
+    this.pop = null; // all birds at the cursor time
+    this.focus = null; // the focus bird's device
     this.basemap = BASEMAPS.some((b) => b.id === basemap) ? basemap : "light";
     this.colorBy = COLOR_BY.some(([v]) => v === colorBy) ? colorBy : "best";
     this.track = null;
@@ -63,18 +90,30 @@ export class MapView {
         layout: { visibility: b.id === this.basemap ? "visible" : "none" },
       });
     }
-    for (const id of ["line", "fixes", "path", "cursor"]) {
+    for (const id of ["line", "fixes", "pop-line", "pop-fixes", "pop-now", "path", "cursor"]) {
       style.sources[id] = { type: "geojson", data: collection([]) };
     }
+    const one = { visibility: this.mode === "one" ? "visible" : "none" };
+    const all = { visibility: this.mode === "all" ? "visible" : "none" };
     style.layers.push(
-      { id: "line", type: "line", source: "line", paint: { "line-color": "#555", "line-width": 1.2, "line-opacity": 0.6 } },
+      { id: "line", type: "line", source: "line", layout: one, paint: { "line-color": "#555", "line-width": 1.2, "line-opacity": 0.6 } },
       {
-        id: "fixes", type: "circle", source: "fixes",
+        id: "fixes", type: "circle", source: "fixes", layout: one,
         paint: {
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 2.5, 12, 4.5, 16, 6.5],
           "circle-color": ["get", "color"],
           "circle-stroke-color": ["case", ["get", "mixed"], "#111", "#fff"],
           "circle-stroke-width": ["case", ["get", "mixed"], 2, 0.7],
+        },
+      },
+      { id: "pop-line", type: "line", source: "pop-line", layout: all, paint: { "line-color": "#555", "line-width": 1, "line-opacity": 0.5 } },
+      {
+        id: "pop-fixes", type: "circle", source: "pop-fixes", layout: all,
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 2, 12, 3.5, 16, 5],
+          "circle-color": ["get", "color"],
+          "circle-stroke-color": ["case", ["get", "mixed"], "#111", "#fff"],
+          "circle-stroke-width": ["case", ["get", "mixed"], 1.5, 0.5],
         },
       },
       {
@@ -86,6 +125,15 @@ export class MapView {
         id: "path", type: "line", source: "path",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": ["get", "color"], "line-width": 6 },
+      },
+      {
+        id: "pop-now", type: "circle", source: "pop-now", layout: all,
+        paint: {
+          "circle-radius": ["case", ["get", "focus"], 9, 6.5],
+          "circle-color": ["get", "color"],
+          "circle-stroke-color": ["case", ["get", "focus"], "#000", "#fff"],
+          "circle-stroke-width": ["case", ["get", "focus"], 3, 1.5],
+        },
       },
       {
         id: "cursor", type: "circle", source: "cursor",
@@ -132,7 +180,10 @@ export class MapView {
     const options = COLOR_BY.map(([v, name]) => `<option value="${v}">${name}</option>`).join("");
     div.innerHTML = `<span class="group basemaps">${basemaps}</span>
       <label title="Colour of each fix: the most common label of its burst. Best: your label, else GT, else pred.">Colour <select>${options}</select></label>
-      <button class="fit" title="Show the whole track">Fit</button>`;
+      <button class="fit" title="Show the whole track">Fit</button>
+      <span class="group birds">${BIRDS.map(([v, name]) => `<button data-v="${v}">${name}</button>`).join("")}</span>
+      <label title="How much of each bird's track to show, up to the cursor time">Trail <select class="trail">
+        ${TRAILS.map(([v, name]) => `<option value="${v}">${name}</option>`).join("")}</select></label>`;
     this.el.appendChild(div);
     const mark = () => div.querySelectorAll(".basemaps button").forEach((b) => b.classList.toggle("on", b.dataset.v === this.basemap));
     div.querySelectorAll(".basemaps button").forEach((b) => b.addEventListener("click", () => {
@@ -150,6 +201,43 @@ export class MapView {
       select.blur();
     });
     div.querySelector(".fit").addEventListener("click", () => this.fit());
+    const trail = div.querySelector(".trail");
+    const markBirds = () => {
+      div.querySelectorAll(".birds button").forEach((b) => b.classList.toggle("on", b.dataset.v === this.mode));
+      trail.value = this.trails[this.mode];
+    };
+    div.querySelectorAll(".birds button").forEach((b) => b.addEventListener("click", () => {
+      this.setMode(b.dataset.v);
+      markBirds();
+      b.blur();
+    }));
+    trail.addEventListener("change", () => {
+      this.trails[this.mode] = trail.value;
+      this.onSettings(this.mode === "all" ? "trailAll" : "trailOne", trail.value);
+      this.painted = null;
+      this.paintTrack();
+      this.onChange();
+      trail.blur();
+    });
+    markBirds();
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.onSettings("birds", mode);
+    if (this.isReady) {
+      for (const id of ["line", "fixes"]) this.map.setLayoutProperty(id, "visibility", mode === "one" ? "visible" : "none");
+      for (const id of ["pop-line", "pop-fixes", "pop-now"]) this.map.setLayoutProperty(id, "visibility", mode === "all" ? "visible" : "none");
+    }
+    this.painted = null;
+    this.paintTrack();
+    this.onChange();
+  }
+
+  // The trail in ms: 0 none, null the whole overview
+  trailMs(mode = this.mode) {
+    const trail = TRAILS.find(([v]) => v === this.trails[mode]) || TRAILS[TRAILS.length - 1];
+    return trail[2];
   }
 
   setBasemap(id) {
@@ -160,27 +248,57 @@ export class MapView {
 
   events() {
     const map = this.map;
-    map.on("mouseenter", "fixes", () => { map.getCanvas().style.cursor = "pointer"; });
-    map.on("mouseleave", "fixes", () => {
-      map.getCanvas().style.cursor = "";
-      this.popup.remove();
-      this.hoverT = null;
-    });
-    map.on("mousemove", "fixes", async (e) => {
-      const f = e.features[0];
-      const t = f.properties.t;
-      if (t === this.hoverT) return;
-      this.hoverT = t;
-      const where = f.geometry.coordinates.slice();
-      const burst = await this.onHover(t);
-      if (this.hoverT !== t || !burst) return;
-      this.popup.setLngLat(where).setHTML(this.burstHtml(t, burst)).addTo(map);
-    });
+    for (const layer of ["fixes", "pop-fixes", "pop-now"]) {
+      map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
+      map.on("mouseleave", layer, () => {
+        map.getCanvas().style.cursor = "";
+        this.popup.remove();
+        this.hoverKey = null;
+      });
+    }
+    // A fix: the labels of its burst
+    for (const layer of ["fixes", "pop-fixes"]) {
+      map.on("mousemove", layer, async (e) => {
+        const f = e.features[0];
+        const { t } = f.properties;
+        const device = f.properties.device ?? this.focus;
+        const key = `${device} ${t}`;
+        if (key === this.hoverKey) return;
+        this.hoverKey = key;
+        const where = f.geometry.coordinates.slice();
+        const burst = await this.onHover(t, device);
+        if (this.hoverKey !== key || !burst) return;
+        const bird = device === this.focus ? "" : `bird ${device}, `;
+        this.popup.setLngLat(where).setHTML(this.burstHtml(t, burst, bird)).addTo(map);
+      });
+    }
     map.on("click", "fixes", (e) => this.onJump(e.features[0].properties.t));
+    map.on("click", "pop-fixes", (e) => {
+      const { t, device } = e.features[0].properties;
+      if (device === this.focus) this.onJump(t);
+      else this.onPickBird(device, t);
+    });
+    // A bird now: which one, its label; click: the focus bird
+    map.on("mousemove", "pop-now", (e) => {
+      const f = e.features[0];
+      const { device, label } = f.properties;
+      const key = `now ${device}`;
+      if (key === this.hoverKey) return;
+      this.hoverKey = key;
+      const c = this.classes;
+      const name = label >= 0 ? `${label} ${esc(c.names[label] ?? "")}` : "no label";
+      const what = device === this.focus ? "the focus bird" : "click: make it the focus bird";
+      this.popup.setLngLat(f.geometry.coordinates.slice())
+        .setHTML(`<div class="pop"><b>bird ${device}</b>: ${name}<div class="muted">${what}</div></div>`).addTo(map);
+    });
+    map.on("click", "pop-now", (e) => {
+      const { device } = e.features[0].properties;
+      if (device !== this.focus && this.pop) this.onPickBird(device, this.pop.t);
+    });
   }
 
   // The labels of a burst as coloured blocks, one per run, as wide as its records
-  burstHtml(t, b) {
+  burstHtml(t, b, bird = "") {
     const c = this.classes;
     const blocks = (runs) => (runs.length ? runs.map((r) => {
       const alpha = r.confidence == null ? 1 : 0.15 + 0.85 * Math.min(1, Math.max(0, (r.confidence - 0.3) / 0.7));
@@ -189,7 +307,7 @@ export class MapView {
     }).join("") : "<span class='muted'>&ndash;</span>");
     const speed = b.speed != null ? `, ${b.speed.toFixed(1)} m/s` : "";
     const alt = b.alt != null ? `, ${Math.round(b.alt)} m` : "";
-    return `<div class="pop"><div>${T.dateTime(t)} ${T.zoneName()}</div>
+    return `<div class="pop"><div>${bird}${T.dateTime(t)} ${T.zoneName()}</div>
       <div class="muted">${b.n_records} records${speed}${alt}</div>
       ${b.ann ? `<div class="lane"><span>annotation</span><div class="blks">${blocks(b.ann)}</div></div>` : ""}
       <div class="lane"><span>GT</span><div class="blks">${blocks(b.gt)}</div></div>
@@ -206,43 +324,112 @@ export class MapView {
     return [null, false];
   }
 
-  setTrack(tr) {
+  setTrack(tr, focus) {
     this.track = tr;
-    const lines = [];
-    let line = [];
-    for (let i = 0; i < tr.t.length; i++) {
-      if (i > 0 && tr.t[i] - tr.t[i - 1] > TRACK_GAP_MS) {
-        if (line.length > 1) lines.push(line);
-        line = [];
-      }
-      line.push([tr.lon[i], tr.lat[i]]);
-    }
-    if (line.length > 1) lines.push(line);
-    this.set("line", collection([{ type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: lines } }]));
-    this.paintFixes();
+    this.focus = focus;
+    this.painted = null;
+    this.paintTrack();
     if (!this.fitted && tr.t.length) {
       this.fit();
       this.fitted = true;
     }
   }
 
-  paintFixes() {
+  // The colour of fix i of f, whether it has more labels, and the label
+  color(f, i) {
+    const [label, mixed] = this.pick(labelsOf(f, i));
+    return [label == null ? UNLABELED : this.classes.colors[label] || "#000", !!mixed, label];
+  }
+
+  // The focus bird's track, within the trail before the cursor
+  paintTrack() {
     const tr = this.track;
     if (!tr) return;
-    const colors = this.classes.colors;
-    const features = tr.t.map((t, i) => {
-      const [label, mixed] = this.pick({
-        ann: tr.ann ? [tr.ann[i], tr.ann_mixed[i]] : null,
-        gt: [tr.gt[i], tr.gt_mixed[i]],
-        pred: [tr.pred[i], tr.pred_mixed[i]],
-      });
-      return {
-        type: "Feature",
-        geometry: { type: "Point", coordinates: [tr.lon[i], tr.lat[i]] },
-        properties: { t, color: label == null ? UNLABELED : colors[label] || "#000", mixed: !!mixed },
-      };
-    });
-    this.set("fixes", collection(features));
+    const ms = this.trailMs("one");
+    let lo = 0, hi = tr.t.length;
+    if (ms != null && this.time != null) {
+      lo = lowerBound(tr.t, this.time - ms);
+      hi = upperBound(tr.t, this.time);
+    }
+    const key = `${lo} ${hi}`;
+    if (key === this.painted) return; // the same fixes as on the map
+    this.painted = key;
+    const lines = [];
+    let line = [];
+    const fixes = [];
+    for (let i = lo; i < hi; i++) {
+      if (i > lo && tr.t[i] - tr.t[i - 1] > TRACK_GAP_MS) {
+        if (line.length > 1) lines.push(line);
+        line = [];
+      }
+      line.push([tr.lon[i], tr.lat[i]]);
+      const [color, mixed] = this.color(tr, i);
+      fixes.push(point([tr.lon[i], tr.lat[i]], { t: tr.t[i], color, mixed }));
+    }
+    if (line.length > 1) lines.push(line);
+    this.set("line", collection([{ type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: lines } }]));
+    this.set("fixes", collection(fixes));
+  }
+
+  // Repaint after a colour change
+  paintFixes() {
+    this.painted = null;
+    this.paintTrack();
+    this.paintPopulation();
+  }
+
+  // The cursor time: the trails end there
+  setTime(t) {
+    this.time = t;
+    if (this.mode === "one") this.paintTrack();
+  }
+
+  // Where the focus bird was at t, from its track: as the server's positions,
+  // up to 30 min from a fix; [lon, lat] or null
+  trackPosition(t) {
+    const tr = this.track;
+    if (!tr || !tr.t.length || t == null) return null;
+    const i = upperBound(tr.t, t) - 1;
+    const n = tr.t.length;
+    if (i >= 0 && i + 1 < n && tr.t[i + 1] - tr.t[i] <= NEAR_MS) {
+      const f = (t - tr.t[i]) / (tr.t[i + 1] - tr.t[i]);
+      return [tr.lon[i] + f * (tr.lon[i + 1] - tr.lon[i]), tr.lat[i] + f * (tr.lat[i + 1] - tr.lat[i])];
+    }
+    if (i >= 0 && t - tr.t[i] <= NEAR_MS) return [tr.lon[i], tr.lat[i]];
+    if (i + 1 < n && tr.t[i + 1] - t <= NEAR_MS) return [tr.lon[i + 1], tr.lat[i + 1]];
+    return null;
+  }
+
+  // All birds at the cursor time (the server's population), with their trails
+  setPopulation(pop, focus) {
+    this.pop = pop;
+    this.focus = focus;
+    this.paintPopulation();
+  }
+
+  paintPopulation() {
+    const pop = this.pop;
+    if (!pop) return;
+    const lines = [], fixes = [], now = [];
+    for (const b of pop.birds) {
+      const f = b.fixes;
+      const n = f.t.length;
+      const line = [];
+      for (let i = lowerBound(f.t, pop.start); i < n; i++) {
+        const [color, mixed] = this.color(f, i);
+        fixes.push(point([f.lon[i], f.lat[i]], { t: f.t[i], device: b.device, color, mixed }));
+        line.push([f.lon[i], f.lat[i]]);
+      }
+      line.push([b.lon, b.lat]);
+      if (line.length > 1) lines.push(line);
+      const recent = n > 0 && pop.t - f.t[n - 1] <= NEAR_MS;
+      const [color, , label] = recent ? this.color(f, n - 1) : [UNLABELED, false, null];
+      now.push(point([b.lon, b.lat], { device: b.device, color, label: label ?? -1, focus: b.device === this.focus }));
+    }
+    now.sort((a, b) => a.properties.focus - b.properties.focus); // the focus bird on top
+    this.set("pop-line", collection([{ type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: lines } }]));
+    this.set("pop-fixes", collection(fixes));
+    this.set("pop-now", collection(now));
   }
 
   // The IMU window's records where the bird was, coloured by label, broken at gaps
@@ -289,13 +476,19 @@ export class MapView {
     if (pos && this.isReady && !this.map.getBounds().contains(pos)) this.map.easeTo({ center: pos, duration: 300 });
   }
 
+  // Show the whole track; with all birds, all of them
   fit() {
-    const tr = this.track;
-    if (!tr || !tr.t.length) return;
+    const points = [];
+    if (this.mode === "all" && this.pop) {
+      for (const b of this.pop.birds) points.push([b.lon, b.lat]);
+    } else if (this.track) {
+      for (let i = 0; i < this.track.t.length; i++) points.push([this.track.lon[i], this.track.lat[i]]);
+    }
+    if (!points.length) return;
     let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
-    for (let i = 0; i < tr.t.length; i++) {
-      w = Math.min(w, tr.lon[i]); e = Math.max(e, tr.lon[i]);
-      s = Math.min(s, tr.lat[i]); n = Math.max(n, tr.lat[i]);
+    for (const [x, y] of points) {
+      w = Math.min(w, x); e = Math.max(e, x);
+      s = Math.min(s, y); n = Math.max(n, y);
     }
     this.map.fitBounds([[w, s], [e, n]], { padding: 40, maxZoom: 15, duration: 0 });
   }

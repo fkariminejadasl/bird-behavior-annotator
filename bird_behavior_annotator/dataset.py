@@ -51,6 +51,31 @@ def _list(a) -> list:
     return a.tolist()
 
 
+def interpolate(ft, flat, flon, t, near=INTERP_MS) -> tuple[np.ndarray, np.ndarray]:
+    """Positions at times t (ms) from fixes (times ft, sorted, and positions):
+    linear between the fix before and the fix after if at most 30 min apart;
+    else the position of a fix at most `near` ms away; else NaN."""
+    t = np.asarray(t, dtype=np.int64)
+    ft, flat, flon = np.asarray(ft), np.asarray(flat), np.asarray(flon)
+    lat = np.full(len(t), np.nan)
+    lon = np.full(len(t), np.nan)
+    if not len(ft) or not len(t):
+        return lat, lon
+    i = np.searchsorted(ft, t, side="right") - 1  # the fix at or before
+    a = np.clip(i, 0, len(ft) - 1)
+    b = np.clip(i + 1, 0, len(ft) - 1)  # the fix after
+    has_a, has_b = i >= 0, i + 1 < len(ft)
+    both = has_a & has_b & (ft[b] - ft[a] <= INTERP_MS)
+    f = np.where(both, (t - ft[a]) / np.maximum(ft[b] - ft[a], 1), 0.0)
+    lat = np.where(both, flat[a] + f * (flat[b] - flat[a]), np.nan)
+    lon = np.where(both, flon[a] + f * (flon[b] - flon[a]), np.nan)
+    near_a = ~both & has_a & (t - ft[a] <= near)
+    near_b = ~both & ~near_a & has_b & (ft[b] - t <= near)
+    for close, k in [(near_a, a), (near_b, b)]:
+        lat[close], lon[close] = flat[k][close], flon[k][close]
+    return lat, lon
+
+
 def display_steps(t: np.ndarray, squeeze: bool) -> np.ndarray:
     """Display ms from each record to the next: a gap is drawn as 0.5 s."""
     steps = np.diff(t)
@@ -259,10 +284,8 @@ class Dataset:
         before and the fix after, if at most 30 min apart; else at a fix at most
         60 s away; else NaN. Fixes without a position are left out."""
         t = np.asarray(t, dtype=np.int64)
-        lat = np.full(len(t), np.nan)
-        lon = np.full(len(t), np.nan)
         if not len(t):
-            return lat, lon
+            return np.full(0, np.nan), np.full(0, np.nan)
         fx = self._query(
             f"""
             SELECT epoch_ms(t) AS t, lat, lon FROM fixes
@@ -271,59 +294,73 @@ class Dataset:
             ORDER BY t""",
             [device, int(t.min()) - INTERP_MS, int(t.max()) + INTERP_MS],
         ).fetchnumpy()
-        ft, flat, flon = fx["t"], np.asarray(fx["lat"]), np.asarray(fx["lon"])
-        if not len(ft):
-            return lat, lon
-        i = np.searchsorted(ft, t, side="right") - 1  # the fix at or before
-        a = np.clip(i, 0, len(ft) - 1)
-        b = np.clip(i + 1, 0, len(ft) - 1)  # the fix after
-        has_a, has_b = i >= 0, i + 1 < len(ft)
-        both = has_a & has_b & (ft[b] - ft[a] <= INTERP_MS)
-        f = np.where(both, (t - ft[a]) / np.maximum(ft[b] - ft[a], 1), 0.0)
-        lat = np.where(both, flat[a] + f * (flat[b] - flat[a]), np.nan)
-        lon = np.where(both, flon[a] + f * (flon[b] - flon[a]), np.nan)
-        near_a = ~both & has_a & (t - ft[a] <= NEAR_MS)
-        near_b = ~both & ~near_a & has_b & (ft[b] - t <= NEAR_MS)
-        for near, k in [(near_a, a), (near_b, b)]:
-            lat[near], lon[near] = flat[k][near], flon[k][near]
-        return lat, lon
+        return interpolate(fx["t"], fx["lat"], fx["lon"], t, NEAR_MS)
 
-    def track(self, device: int, start: int, end: int, ann=None) -> dict:
-        """The fixes with a position from start to end, each with the most
-        common GT and pred label of its burst, and whether it has more labels.
-        With ann (the annotation, as Labels.frame()), its label too."""
-        params = [device, start, end]
+    def fix_labels(self, start: int, end: int, device=None, ann=None) -> dict:
+        """The fixes with a position from start to end, of one bird or of all,
+        each with the most common GT and pred label of its burst, and whether
+        it has more labels. With ann (the annotation, as Labels.frame()), its
+        label too. Numpy arrays, in bird and time order."""
+        one = "device = ? AND " if device is not None else ""
+        dp = [device] if device is not None else []
+        params = dp + [start, end]
         joins, cols = "", ""
         for name, source in self._sets(ann).items():
-            runs = f"""(SELECT * FROM {source} WHERE device = ?
-                    AND t_start >= epoch_ms(?)
+            runs = f"""(SELECT * FROM {source} WHERE {one}t_start >= epoch_ms(?)
                     AND t_start < epoch_ms(?) + INTERVAL 1 HOUR) r"""
             if name in LABEL_SETS:  # GT and pred runs know their fix
-                runs = f"(SELECT r.fix_t, r.label, r.n_records FROM {runs})"
-                params += [device, start, end]
+                runs = f"(SELECT r.device, r.fix_t, r.label, r.n_records FROM {runs})"
+                params += dp + [start, end]
             else:  # the annotation: the burst it starts in
-                runs = f"""(SELECT b.fix_t, r.label, r.n_records FROM {runs}
-                    ASOF JOIN (SELECT * FROM bursts WHERE device = ?) b
-                        ON r.t_start >= b.t_start)"""
-                params += [device, start, end, device]
+                bursts = f"(SELECT * FROM bursts {'WHERE device = ?' if dp else ''})"
+                runs = f"""(SELECT r.device, b.fix_t, r.label, r.n_records FROM {runs}
+                    ASOF JOIN {bursts} b
+                        ON r.device = b.device AND r.t_start >= b.t_start)"""
+                params += dp + [start, end] + dp
             joins += f"""
             LEFT JOIN (
-                SELECT fix_t, arg_max(label, n) AS label, count(*) > 1 AS mixed
-                FROM (SELECT fix_t, label, sum(n_records) AS n FROM {runs}
-                      GROUP BY fix_t, label)
-                GROUP BY fix_t) {name} ON {name}.fix_t = f.t"""
+                SELECT device, fix_t, arg_max(label, n) AS label,
+                    count(*) > 1 AS mixed
+                FROM (SELECT device, fix_t, label, sum(n_records) AS n FROM {runs}
+                      GROUP BY device, fix_t, label)
+                GROUP BY device, fix_t) {name}
+                ON {name}.device = f.device AND {name}.fix_t = f.t"""
             cols += f", {name}.label AS {name}, {name}.mixed AS {name}_mixed"
-        data = self._query(
+        return self._query(
             f"""
-            SELECT epoch_ms(f.t) AS t, f.lat, f.lon{cols}
-            FROM (SELECT * FROM fixes WHERE device = ? AND t >= epoch_ms(?)
+            SELECT f.device, epoch_ms(f.t) AS t, f.lat, f.lon{cols}
+            FROM (SELECT * FROM fixes WHERE {one}t >= epoch_ms(?)
                   AND t < epoch_ms(?) AND {VALID_POSITION}) f
             {joins}
-            ORDER BY f.t""",
+            ORDER BY f.device, f.t""",
             params,
             ann,
         ).fetchnumpy()
-        return {k: _list(v) for k, v in data.items()}
+
+    def track(self, device: int, start: int, end: int, ann=None) -> dict:
+        """One bird's fixes from start to end, with their labels (fix_labels)."""
+        data = self.fix_labels(start, end, device, ann)
+        return {k: _list(v) for k, v in data.items() if k != "device"}
+
+    def population(self, t: int, start: int, ann=None) -> dict:
+        """All birds at time t: where each was (as positions, but up to 30 min
+        from a fix), and its fixes with labels from start (and 30 min before t)
+        to t. Birds without a fix within 30 min of t are left out."""
+        lo = min(start, t - INTERP_MS)
+        data = self.fix_labels(lo, t + INTERP_MS + 1, None, ann)
+        birds = []
+        for device in np.unique(data["device"]):
+            mine = data["device"] == device
+            ft = data["t"][mine]
+            lat, lon = interpolate(ft, data["lat"][mine], data["lon"][mine], [t])
+            if np.isnan(lat[0]):
+                continue
+            past = mine & (data["t"] <= t)
+            fixes = {k: _list(v[past]) for k, v in data.items() if k != "device"}
+            birds.append(
+                {"device": int(device), "lat": lat[0], "lon": lon[0], "fixes": fixes}
+            )
+        return {"t": t, "start": start, "birds": birds}
 
     def burst_labels(self, device: int, fix_ms: int) -> dict | None:
         """The burst of one fix: its GT and pred runs, in time order."""

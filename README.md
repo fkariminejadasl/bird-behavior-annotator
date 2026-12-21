@@ -3,8 +3,9 @@
 Annotate bird accelerometer (IMU) data record by record, with a map, GPS plots
 and video. A small web app that runs on your own computer.
 
-**In development.** Done: the viewer with the map, and labeling with export
-(sessions 1-4). Next: many birds at once; see [docs/status.md](docs/status.md).
+**In development.** Done: the viewer with the map, labeling with export, and
+many birds at once (sessions 1-5). Next: video; see
+[docs/status.md](docs/status.md).
 
 ## Install
 
@@ -50,7 +51,10 @@ What the page shows, top to bottom:
 | UTC / Local | times in UTC or Dutch time |
 | Light, OSM, Satellite, NL aerial (on the map) | the background map. NL aerial: 8 cm aerial photos, Netherlands only |
 | Colour (on the map) | colour the fixes by best (your label, else GT, else pred), annotation, GT or pred |
-| Fit (on the map) | show the whole track |
+| Fit (on the map) | show the whole track; with all birds, all of them |
+| one bird / all birds (on the map) | all birds: each bird where it was at the cursor time, coloured by the label of its last fix (if at most 30 min before); the focus bird has a black ring. Click a bird: it becomes the focus bird |
+| Trail (on the map) | how much of each track to show, up to the cursor: none, 1 h, 6 h, 1 day, or the whole overview. At first: the whole overview for one bird, 1 h for all birds |
+| 1x, x60, x600, x3600 (next to Play) | play speed. 1x: the IMU data at clock speed. Faster: clock time, 60 to 3600 times faster; with all birds, the whole group moves on the map, and the IMU window follows |
 
 The background maps need internet; without it the track still shows. A data
 set without positions (as the goose file) has no map.

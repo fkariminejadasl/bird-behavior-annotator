@@ -112,6 +112,10 @@ def create_app(folder: Path) -> FastAPI:
     def track(device: int, start: int, end: int, annotator: str | None = None):
         return ds.track(device, start, end, frame(annotator))
 
+    @app.get("/api/population")
+    def population(t: int, start: int, annotator: str | None = None):
+        return ds.population(t, start, frame(annotator))
+
     @app.get("/api/burst_labels")
     def burst_labels(device: int, t: int, annotator: str | None = None):
         burst = ds.burst_labels(device, t)

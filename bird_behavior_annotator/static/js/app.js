@@ -28,6 +28,10 @@ const S = {
   basemap: saved.basemap || "light",
   colorBy: saved.colorBy || "best",
   snap: saved.snap || "record",
+  birds: saved.birds || "one", // the map: one bird or all birds
+  trailOne: saved.trailOne,
+  trailAll: saved.trailAll,
+  speed: saved.speed || 1, // play: 1, the IMU data at clock speed; more: clock time
   annotator: localStorage.getItem("bba-annotator"),
   sel: null, // the selection, {t0, t1} in ms
   win: null, // the IMU window from the server
@@ -40,8 +44,10 @@ let imu, overview, nav;
 let map = null; // none when the data has no positions
 
 function saveSettings() {
-  const { len, squeeze, yFixed, tz, ovLen, basemap, colorBy, snap } = S;
-  localStorage.setItem("bba-settings", JSON.stringify({ len, squeeze, yFixed, tz, ovLen, basemap, colorBy, snap }));
+  const { len, squeeze, yFixed, tz, ovLen, basemap, colorBy, snap, birds, trailOne, trailAll, speed } = S;
+  localStorage.setItem("bba-settings", JSON.stringify({
+    len, squeeze, yFixed, tz, ovLen, basemap, colorBy, snap, birds, trailOne, trailAll, speed,
+  }));
 }
 
 function placeKey() { return `bba-place:${S.info.source}`; }
@@ -97,12 +103,14 @@ async function loadWindow(start, cursor, follow) {
     return;
   }
   S.win = w;
-  S.cursor = w.t.length ? (cursor != null && cursor >= w.start && cursor < w.end ? cursor : w.start) : null;
-  imu.setData(w, S.len, S.cursor);
+  if (!fastPlay()) { // fast play keeps its own time, often between bursts
+    S.cursor = w.t.length ? (cursor != null && cursor >= w.start && cursor < w.end ? cursor : w.start) : null;
+  }
+  imu.setData(w, S.len, inWindow(S.cursor) ? S.cursor : null);
   imu.setSelection(S.sel);
   if (map) {
     map.setWindow(w);
-    map.setCursor(positionAt(S.cursor));
+    cursorMoved();
   }
   $("imu-note").textContent = windowNote(w);
   if (w.t.length) {
@@ -147,7 +155,10 @@ async function setOverview(a, b) {
   if (token !== ovToken) return; // a newer one is on its way
   overview.setData(ov, S.ovStart, S.ovEnd);
   if (S.win && S.win.t.length) overview.setWindow(S.win.start, S.win.end);
-  if (map) map.setTrack(track);
+  if (map) {
+    map.setTrack(track, S.bird.device);
+    map.setTime(S.cursor);
+  }
 }
 
 function onRange(a, b) {
@@ -163,7 +174,7 @@ async function selectBird(device, place) {
   const start = place ? place.start : S.bird.first;
   clearSelection();
   await loadNavigator();
-  if (map) map.fitted = false; // fit the map to the new bird's track
+  if (map) map.fitted = map.mode === "all"; // one bird: fit the map to its track
   const len = Math.min(S.ovLen, S.bird.last + 50 - S.bird.first);
   await setOverview(start - 0.1 * len, start + 0.9 * len);
   goTo(start, place ? place.cursor : null);
@@ -177,12 +188,58 @@ function chip(label) {
   return `<span class="chip" style="background:${c.colors[label] || "#ccc"}">${label} ${esc(c.names[label] ?? "")}</span>`;
 }
 
-// Where the bird was at time t: at the record at or before t, [lon, lat]
+function inWindow(t) {
+  const w = S.win;
+  return t != null && w && w.t.length && t >= w.start && t < w.end;
+}
+
+function fastPlay() {
+  return S.playing && S.speed > 1;
+}
+
+// Where the bird was at time t, [lon, lat]: at the record at or before t in
+// the IMU window; else between the fixes of its track
 function positionAt(t) {
   const w = S.win;
-  if (!w || !w.lat || t == null) return null;
-  const i = Math.max(0, upperBound(w.t, t) - 1);
-  return w.lat[i] == null ? null : [w.lon[i], w.lat[i]];
+  if (inWindow(t) && w.lat) {
+    const i = Math.max(0, upperBound(w.t, t) - 1);
+    if (w.lat[i] != null) return [w.lon[i], w.lat[i]];
+  }
+  return map ? map.trackPosition(t) : null;
+}
+
+// The cursor moved: the map follows, with all birds at that time
+function cursorMoved() {
+  if (!map || S.cursor == null) return;
+  map.setTime(S.cursor);
+  map.setCursor(positionAt(S.cursor));
+  refreshPopulation();
+}
+
+// All birds at the cursor time: one request at a time, then the newest
+let popBusy = false;
+let popAgain = false;
+
+async function refreshPopulation() {
+  if (!map || map.mode !== "all" || S.cursor == null) return;
+  if (popBusy) {
+    popAgain = true;
+    return;
+  }
+  popBusy = true;
+  try {
+    const t = Math.round(S.cursor);
+    const ms = map.trailMs("all");
+    const start = ms == null ? Math.round(S.ovStart) : t - ms;
+    map.setPopulation(await get("/api/population", { t, start, annotator: S.annotator }), S.bird.device);
+  } catch (e) {
+    showError(e);
+  }
+  popBusy = false;
+  if (popAgain) {
+    popAgain = false;
+    refreshPopulation();
+  }
 }
 
 function labelAt(list, t) {
@@ -195,7 +252,12 @@ function showInfo() {
   infoShown = performance.now();
   const b = S.bird, w = S.win;
   const rows = [["Bird", `<b>${b.device}</b>: ${fmt(b.records)} records, ${fmt(b.fixes)} fixes`]];
-  if (w && w.t.length && S.cursor != null) {
+  if (w && w.t.length && S.cursor != null && !inWindow(S.cursor)) {
+    rows.push(["Cursor", `${T.dateTime(S.cursor, 2)} ${T.zoneName()}`]);
+    const where = positionAt(S.cursor);
+    if (where) rows.push(["Position", `${where[1].toFixed(6)}, ${where[0].toFixed(6)} <span class="muted">(between fixes)</span>`]);
+    rows.push(["", "No records at this time: between bursts."]);
+  } else if (w && w.t.length && S.cursor != null) {
     const t = S.cursor;
     const i = Math.max(0, upperBound(w.t, t) - 1);
     const fix = (w.fixes || []).find((f) => f.t === w.f[i]);
@@ -420,21 +482,34 @@ function togglePlay() {
   }
 }
 
-// Play: the cursor moves at clock speed; at the end of the window, the next
+// Play: at 1x the cursor moves through the IMU data at clock speed; at the end
+// of the window, the next. Faster: the cursor moves in clock time, 60 to 3600
+// times faster, for all birds on the map; the IMU window follows.
 function frame() {
   if (!S.playing) return;
   const now = performance.now();
   const dt = (now - lastFrame) / 1000;
   lastFrame = now;
   const w = S.win;
-  if (w && w.t.length && !busy && !waiting) {
+  if (fastPlay() && S.cursor != null) {
+    const t = S.cursor + dt * 1000 * S.speed;
+    if (t > S.bird.last) {
+      togglePlay();
+      return;
+    }
+    S.cursor = t;
+    imu.setCursorX(inWindow(t) ? imu.xOf(t) : null);
+    cursorMoved();
+    if (now - infoShown > 200) showInfo();
+    if (w && w.t.length && t >= w.end && !busy && !waiting) goTo(t, t);
+  } else if (w && w.t.length && !busy && !waiting) {
     const xd = (imu.cursorX ?? 0) + dt;
     if (xd >= imu.lastX()) {
       goTo(w.end);
     } else {
       imu.setCursorX(xd);
       S.cursor = imu.timeAt(xd);
-      if (map) map.setCursor(positionAt(S.cursor));
+      cursorMoved();
       if (now - infoShown > 200) showInfo();
     }
   }
@@ -513,6 +588,12 @@ function setupControls() {
   $("exp-go").addEventListener("click", runExport);
   $("exp-close").addEventListener("click", () => { $("export-dialog").hidden = true; });
   $("play").addEventListener("click", (e) => { togglePlay(); e.target.blur(); });
+  $("speed").value = String(S.speed);
+  $("speed").addEventListener("change", (e) => {
+    S.speed = Number(e.target.value);
+    saveSettings();
+    e.target.blur();
+  });
   $("bird").addEventListener("change", (e) => { selectBird(Number(e.target.value)).catch(showError); e.target.blur(); });
   document.addEventListener("keydown", (e) => {
     if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
@@ -565,10 +646,15 @@ function makeMap() {
   try {
     return new MapView($("map"), S.info.classes, {
       onJump: (t) => goTo(t, t),
-      onHover: (t) => get("/api/burst_labels", { device: S.bird.device, t, annotator: S.annotator }),
+      onHover: (t, device) => get("/api/burst_labels", { device: device ?? S.bird.device, t, annotator: S.annotator }),
       onSettings: (key, value) => { S[key] = value; saveSettings(); },
+      onPickBird: (device, t) => selectBird(device, { start: t, cursor: t }).catch(showError),
+      onChange: refreshPopulation,
       basemap: S.basemap,
       colorBy: S.colorBy,
+      birds: S.birds,
+      trailOne: S.trailOne,
+      trailAll: S.trailAll,
     });
   } catch (e) {
     console.error(e);
@@ -588,7 +674,7 @@ async function init() {
   imu = new ImuPlot($("imu"), S.info.classes, {
     onCursor: (t) => {
       S.cursor = t;
-      if (map) map.setCursor(positionAt(t));
+      cursorMoved();
       showInfo();
       savePlace();
     },
@@ -614,7 +700,7 @@ async function init() {
   imu.resize(); // the layout is settled now
   // For the tests: http://127.0.0.1:8050/?selftest presses keys and checks
   window.bba = {
-    state: () => S, busy: () => busy || waiting != null, goTo, selectBird, imu, overview, nav, map,
+    state: () => S, busy: () => busy || waiting != null || popBusy, goTo, selectBird, imu, overview, nav, map,
     setSelection,
   };
   if (location.search.includes("selftest")) import("./selftest.js").then((m) => m.selftest(window.bba));

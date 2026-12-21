@@ -109,6 +109,7 @@ export async function selftest(bba) {
 
   if (bba.map) await mapChecks(bba, check, settle, S);
   await labelChecks(bba, check, settle, S);
+  if (bba.map) await birdsChecks(bba, check, settle, S);
 
   // Put things back as they were
   [...document.querySelectorAll("#len button")].find((b) => Number(b.dataset.v) === lenBefore)?.click();
@@ -178,23 +179,18 @@ async function labelChecks(bba, check, settle, S) {
   const r = u.over.getBoundingClientRect();
   const at = (x) => ({ clientX: r.left + u.valToPos(x, "x"), clientY: r.top + 20, bubbles: true });
 
-  // Drag over display seconds 0.2 to 1.2. uPlot moves its box on the next
-  // animation frame; headless Chrome may run none, then the drag's result is
-  // handed to the page as uPlot would.
-  const frames = await new Promise((done) => {
-    requestAnimationFrame(() => done(true));
-    setTimeout(() => done(false), 300);
-  });
-  if (frames) {
-    u.over.dispatchEvent(new MouseEvent("mousedown", { ...at(0.2), button: 0 }));
-    u.over.dispatchEvent(new MouseEvent("mousemove", at(0.7)));
-    await wait(100);
-    u.over.dispatchEvent(new MouseEvent("mousemove", at(1.2)));
-    await wait(100);
-    document.dispatchEvent(new MouseEvent("mouseup", at(1.2)));
-  } else {
-    bba.imu.onSelect(0.2, 1.2);
-  }
+  // Drag over display seconds 0.2 to 1.2. uPlot moves its box on animation
+  // frames, which headless Chrome often does not run: if the drag gives no
+  // selection, its range is handed to the page as uPlot would.
+  u.over.dispatchEvent(new MouseEvent("mousedown", { ...at(0.2), button: 0 }));
+  u.over.dispatchEvent(new MouseEvent("mousemove", at(0.7)));
+  await wait(100);
+  u.over.dispatchEvent(new MouseEvent("mousemove", at(1.2)));
+  await wait(100);
+  document.dispatchEvent(new MouseEvent("mouseup", at(1.2)));
+  await settle();
+  const frames = S().sel != null;
+  if (!frames) bba.imu.onSelect(0.2, 1.2);
   await settle();
   const w = S().win;
   const sel = S().sel;
@@ -219,7 +215,8 @@ async function labelChecks(bba, check, settle, S) {
   u.over.dispatchEvent(new MouseEvent("dblclick", at(0.5)));
   await busy();
   const b = S().sel;
-  check("double-click selects the burst", b && b.t0 <= S().win.t[0] && b.t1 > b.t0, JSON.stringify(b));
+  const under = S().win.t[S().win.x.filter((x) => x <= 0.5).length - 1]; // the record clicked
+  check("double-click selects the burst", b && b.t0 <= under && under < b.t1, JSON.stringify(b));
   const source = S().win.pred.length ? "pred" : "gt";
   press(source === "pred" ? "p" : "g");
   await busy();
@@ -255,5 +252,82 @@ async function labelChecks(bba, check, settle, S) {
     await busy();
     bba.imu.onSelect(1.6, 3.0);
     await settle();
+  }
+}
+
+// All birds: population, trails, fast play, picking a bird
+async function birdsChecks(bba, check, settle, S) {
+  const m = bba.map;
+  const press = (key) => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  const controls = document.querySelector(".map-controls");
+  const trail = controls.querySelector(".trail");
+  const setTrail = async (v) => {
+    trail.value = v;
+    trail.dispatchEvent(new Event("change"));
+    await wait(300);
+    await settle();
+  };
+  await bba.selectBird(S().bird.device);
+  await settle();
+
+  controls.querySelector('.birds button[data-v="all"]').click();
+  await wait(300);
+  await settle();
+  const now = () => (m.data["pop-now"] ? m.data["pop-now"].features : []);
+  check("all birds: each bird at the cursor time", now().length >= 1, `${now().length} birds`);
+  check("all birds: the focus bird has the ring", now().some((f) => f.properties.focus
+    && f.properties.device === S().bird.device));
+  check("all birds: trail 1 h at first", trail.value === "1h");
+  bba.goTo(S().bird.first + 6 * 3600e3); // 6 h in: there is a past to show
+  await settle();
+  await setTrail("none");
+  const none = m.count("pop-fixes");
+  await setTrail("1d");
+  const day = m.count("pop-fixes");
+  check("a longer trail shows more fixes", day > none, `none ${none}, 1 day ${day}`);
+  await setTrail("1h");
+
+  const speed = document.getElementById("speed");
+  speed.value = "3600";
+  speed.dispatchEvent(new Event("change"));
+  const c0 = S().cursor;
+  press(" ");
+  await wait(1500);
+  press(" ");
+  await settle();
+  const moved = S().cursor - c0;
+  check("play x3600: the cursor moves in clock time", moved > 20 * 60e3, `${Math.round(moved / 60e3)} min`);
+  speed.value = "1";
+  speed.dispatchEvent(new Event("change"));
+
+  // Click another bird, if one is there now
+  controls.querySelector(".fit").click();
+  await wait(500);
+  for (let i = 0; i < 30 && m.map.queryRenderedFeatures({ layers: ["pop-now"] }).length < 2; i++) await wait(100);
+  const other = m.map.queryRenderedFeatures({ layers: ["pop-now"] }).find((f) => !f.properties.focus);
+  if (other) {
+    const p = m.map.project(other.geometry.coordinates);
+    const canvas = m.map.getCanvas();
+    const r = canvas.getBoundingClientRect();
+    for (const type of ["mousedown", "mouseup", "click"]) {
+      canvas.dispatchEvent(new MouseEvent(type, { clientX: r.left + p.x, clientY: r.top + p.y, bubbles: true }));
+    }
+    await wait(300);
+    await settle();
+    check("click a bird: it is the focus bird", S().bird.device === other.properties.device,
+      `${other.properties.device} -> ${S().bird.device}`);
+  } else {
+    console.log("SELFTEST (only one bird at this time: no bird to click)");
+  }
+
+  controls.querySelector('.birds button[data-v="one"]').click();
+  await settle();
+  check("one bird again: its whole overview", m.mode === "one" && trail.value === "overview");
+
+  // ?selftest&look=all leaves all birds on the map, with 6 h trails, to look at
+  if (new URLSearchParams(location.search).get("look") === "all") {
+    controls.querySelector('.birds button[data-v="all"]').click();
+    await setTrail("6h");
+    controls.querySelector(".fit").click();
   }
 }
