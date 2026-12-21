@@ -118,11 +118,35 @@ Imports (24 cores; DuckDB capped at 2 GB):
     at the cursor time, x3600 moved the cursor 88 min in 1.5 s, a click on
     another bird made it the focus bird.
 
+- Before session 6 (2026-12-21), after the user's questions:
+  - A click on the navigator or the overview centres the IMU window on that
+    moment (`center` in `/api/window`); before, it was the window's start.
+  - "activity" is called "movement" on the page; a colour legend for the
+    navigator and the overview; a "?" on each part opens an explanation
+    (`static/js/help.js`).
+  - Spoonbill videos: the dataset is Lok et al., NIOZ, DOI
+    10.25850/nioz/7b.b.yd, CC-BY: 10 videos, 3.6 GB (bird and start-end time
+    in each name). The link in bird-behavior `docs/descriptions.md`
+    (doi.nioz.nl/dataset/7bbyd) is wrong. Downloaded the two smallest, bird
+    763 on 2013-08-17 (62.9 and 72.1 MB, H.264, 720x404, 433 s and 511 s), to
+    `~/Downloads/bird/data/spoonbill/videos/`. `video_annotated_data.csv`
+    holds these birds and dates, with each record's time on its video.
+  - Data with GPS height (13 columns): `final/starts_gimu_behavior2.csv`
+    (= `starts_gimu_behavior.csv` + altitude; `..3.csv` is the same file) and
+    in `simon/`: `simon_merged*.csv`, `rose_*.csv`. Imported to the scratch
+    folder as `ds_starts_alt` and `ds_simon_alt` (from `simon_merged2.csv`:
+    13,192,980 records, 541,885 fixes, no repeated rows, no fix at 0, 0: a
+    cleaner file for the same 15 gulls than `app_data.csv`).
+  - 43 tests.
+
 ## Next
 
 - Session 6, video: `videos.csv`, video panel, sync both ways, offset
-  nudge. See the session table in `docs/design.md`. Needs an example video
-  (any short MP4 will do to start).
+  nudge. See the session table in `docs/design.md`. First the user's
+  questions about the app. Then: a spoonbill dataset (from
+  `spoonbill_final/spoonbill_starts.csv` or `video_annotated_data.csv`),
+  which needs a spoonbill class set of 16 behaviours: more than the keys
+  0-9.
 
 ## Open points
 

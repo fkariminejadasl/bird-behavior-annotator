@@ -97,6 +97,10 @@ files without cutting them.
   stays readable: a gull with a fix every 5 min gives 288 points. The overview
   is for finding where to look; labeling is done in the IMU window. This is
   birdapp's time-window bar.
+- A click on the navigator or the overview puts that moment in the middle of
+  the IMU window (decided 2026-12-21; it was the window's left edge). The
+  per-second activity is shown as "movement", with a "?" on each part of the
+  page that explains it.
 - **Scrubbing**: drag the box in the overview plot, or the navigator, and
   everything follows (IMU, map marker, video). Keys: Left/Right half a window,
   Shift+Left/Right previous/next burst, Space play/pause.

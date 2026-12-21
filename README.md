@@ -29,14 +29,15 @@ terminal stops it. A dataset folder works too, in place of the CSV.
 - `--no-browser`: do not open the browser.
 - `--out` and `--classes`: as for `import`, below.
 
-What the page shows, top to bottom:
+What the page shows, top to bottom. Each part has a **?** button that
+explains it.
 
 | part | what it does |
 |---|---|
 | map (left) | the bird's track in the overview time. Each fix is coloured by the most common label of its burst; a dark ring: more labels; grey: none. Hover a fix: its labels as coloured blocks. Click it: the IMU window goes there. The thick line is where the bird was during the IMU window, the orange dot the cursor |
 | info panel (right) | the moment at the cursor: time, fix, position, your label, GT and pred labels |
-| whole recording | the bird's whole recording, coloured by your label, else GT, else pred. The box is the time of the overview (1 day at first): drag it, or its edges; the mouse wheel over it makes it longer or shorter |
-| overview | GPS speed, altitude and activity in that time. The orange box is the IMU window: click or drag to move it |
+| whole recording | the bird's whole recording, coloured by your label, else GT, else pred; grey: no label; light: no records. The blue box is the time of the overview (1 day at first). Click: the box and the IMU window go there, the IMU plot centred on the click. Drag the box, or its edges; the mouse wheel over it makes it longer or shorter |
+| overview | in the box's time: GPS speed, altitude (if the CSV has it) and movement: how much the acceleration changes within each second (the spread of x, y, z, in g), near 0 at rest, high when flapping or walking. The orange box is the IMU window. Click or drag: the IMU plot centred there |
 | IMU window | x, y, z of 10 s of data, with the annotation, GT and pred lanes above (pred paler where the confidence is low). Gaps between bursts are drawn as 0.5 s, with a dashed line: time to the next burst, its speed and altitude |
 
 | key or control | action |

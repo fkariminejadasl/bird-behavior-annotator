@@ -289,3 +289,16 @@ def test_population(tmp_path):
     assert two["fixes"]["pred"] == [3]
     # At 01:00 neither bird has a fix within 30 min
     assert ds.population(T0 + 3600_000, T0)["birds"] == []
+
+
+def test_window_centred_on_a_moment(two_bursts):
+    """center: the moment asked is in the middle of the window, gaps squeezed:
+    here the first record of burst 2, after 0.5 s of burst 1 and the gap."""
+    with running_app(two_bursts.folder) as url:
+        _, body = get(
+            f"{url}/api/window?device=1&start={T0 + 300_000}&seconds=2&center=true"
+        )
+    w = json.loads(body)
+    k = w["t"].index(T0 + 300_000)
+    assert w["x"][k] == pytest.approx(1.0)
+    assert w["start"] == T0 + 450

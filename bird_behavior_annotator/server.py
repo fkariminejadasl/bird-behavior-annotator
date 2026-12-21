@@ -86,7 +86,11 @@ def create_app(folder: Path) -> FastAPI:
         seconds: float = Query(10, gt=0, le=3600),
         squeeze: bool = True,
         annotator: str | None = None,
+        center: bool = False,
     ):
+        # center: start is the moment to put in the middle of the window
+        if center:
+            start = ds.seek_back(device, start, seconds / 2, squeeze)
         w = ds.window(device, start, seconds, squeeze)
         lab = labels(annotator)
         w["ann"] = lab.intervals(device, w["start"], w["end"]) if lab and w["t"] else []

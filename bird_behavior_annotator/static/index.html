@@ -21,28 +21,37 @@
 
 <section id="top">
   <div id="map"></div>
+  <button class="help map-help" data-help="map">?</button>
   <div id="info"></div>
 </section>
 
 <section id="nav-wrap">
-  <div class="title">Whole recording <span class="hint">colour: your label, else GT, else pred; grey: no label. The box is the time shown in the overview: drag it, or its edges; mouse wheel: longer, shorter.</span></div>
+  <div class="title">Whole recording <button class="help" data-help="nav">?</button>
+    <span class="hint legend">colour: the label (yours, else GT, else pred) &middot;
+      <i class="sw" style="background:#aaa"></i> no label &middot; <i class="sw" style="background:#eee"></i> no records &middot;
+      <i class="sw box" style="border-color:#2c6fbb"></i> the overview's time &middot;
+      <i class="sw" style="background:#e67e00"></i> the IMU window &middot; click: go there</span></div>
   <canvas id="navigator"></canvas>
 </section>
 
 <section id="overview">
-  <div class="title">Overview <span class="hint">orange box: the IMU window. Click or drag to move it. Shift+drag: select a long stretch to label.</span></div>
+  <div class="title">Overview <button class="help" data-help="overview">?</button>
+    <span class="hint legend"><i class="ln" style="background:#2c6fbb"></i> speed &middot;
+      <i class="ln" style="background:#8c564b"></i> altitude &middot; <i class="ln" style="background:#444"></i> movement &middot;
+      <i class="sw" style="background:rgba(255,140,0,0.35)"></i> the IMU window &middot;
+      <i class="sw" style="background:rgba(44,111,187,0.35)"></i> selection &middot; click: centre the IMU plot there; Shift+drag: select</span></div>
   <div id="ov-speed" class="ov"></div>
   <div id="ov-alt" class="ov"></div>
   <div id="ov-act" class="ov"></div>
 </section>
 
 <section id="imu-wrap">
-  <div class="title">IMU window <span class="hint xyz"><b style="color:#d7301f">x</b> <b style="color:#1a9850">y</b> <b style="color:#2166ac">z</b> in g.</span> <span id="imu-note" class="hint"></span></div>
+  <div class="title">IMU window <button class="help" data-help="imu">?</button> <span class="hint xyz"><b style="color:#d7301f">x</b> <b style="color:#1a9850">y</b> <b style="color:#2166ac">z</b> in g.</span> <span id="imu-note" class="hint"></span></div>
   <div id="imu"></div>
 </section>
 
 <section id="labelbar">
-  <span class="title">Label</span>
+  <span class="title">Label</span> <button class="help" data-help="label">?</button>
   <span id="label-buttons"></span>
   <button id="erase" title="Delete key">Erase</button>
   <button id="copy-gt" title="G key: the GT labels become yours, in the selection">Copy GT</button>

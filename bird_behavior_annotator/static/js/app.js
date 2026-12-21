@@ -7,6 +7,7 @@ import { ImuPlot } from "./imu.js";
 import { Overview } from "./overview.js";
 import { Navigator } from "./navigator.js";
 import { MapView } from "./map.js";
+import { setupHelp } from "./help.js";
 
 const LENGTHS = [3, 5, 10, 20, 30, 60]; // s, the window length buttons
 const WHEEL_LENGTHS = [1, 2, 3, 5, 10, 20, 30, 60, 120, 300, 600];
@@ -72,19 +73,25 @@ function showError(e) {
 let busy = false;
 let waiting = null;
 
-// follow: move the overview along when the window leaves it
-function goTo(start, cursor = null, follow = true) {
-  waiting = { start, cursor, follow };
+// follow: move the overview along when the window leaves it; center: start is
+// the moment to put in the middle of the window, not at its left edge
+function goTo(start, cursor = null, follow = true, center = false) {
+  waiting = { start, cursor, follow, center };
   if (!busy) nextRequest();
+}
+
+// The IMU window with moment t in its middle, and the cursor there
+function centerOn(t, follow = true) {
+  goTo(t, t, follow, true);
 }
 
 async function nextRequest() {
   if (!waiting) return;
-  const { start, cursor, follow } = waiting;
+  const { start, cursor, follow, center } = waiting;
   waiting = null;
   busy = true;
   try {
-    await loadWindow(start, cursor, follow);
+    await loadWindow(start, cursor, follow, center);
   } catch (e) {
     showError(e);
   }
@@ -92,10 +99,10 @@ async function nextRequest() {
   nextRequest();
 }
 
-async function loadWindow(start, cursor, follow) {
+async function loadWindow(start, cursor, follow, center = false) {
   const w = await get("/api/window", {
     device: S.bird.device, start: Math.round(start), seconds: S.len, squeeze: S.squeeze,
-    annotator: S.annotator,
+    annotator: S.annotator, center,
   });
   if (!w.t.length && S.win && S.win.t.length && S.win.device === S.bird.device) {
     $("imu-note").textContent = "No more records that way.";
@@ -161,11 +168,13 @@ async function setOverview(a, b) {
   }
 }
 
-function onRange(a, b) {
+// The navigator box moved (a..b); click: the time clicked, if it was a click
+function onRange(a, b, click = null) {
   S.ovLen = b - a;
   saveSettings();
   setOverview(a, b).catch(showError);
-  if (!S.win || !S.win.t.length || S.win.start < a || S.win.start > b) goTo(a, null, false);
+  if (click != null) centerOn(click, false);
+  else if (!S.win || !S.win.t.length || S.win.start < a || S.win.start > b) centerOn((a + b) / 2, false);
 }
 
 async function selectBird(device, place) {
@@ -683,10 +692,11 @@ async function init() {
     onBurst: (fix) => selectBurst(fix).catch(showError),
   });
   imu.setY(S.yFixed, S.info.y_range);
-  overview = new Overview({ onSeek: (t) => goTo(t), onSelect: setSelection, altitude: S.info.altitude });
+  overview = new Overview({ onSeek: (t) => centerOn(t), onSelect: setSelection, altitude: S.info.altitude });
   nav = new Navigator($("navigator"), S.info.classes.colors, { onRange });
   map = makeMap();
   setupControls();
+  setupHelp();
   markButtons();
   if (!S.annotator && location.search.includes("selftest")) S.annotator = "selftest";
   if (!S.annotator) {

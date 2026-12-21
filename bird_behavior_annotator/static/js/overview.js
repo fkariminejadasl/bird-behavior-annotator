@@ -7,7 +7,7 @@ import * as T from "./timefmt.js";
 const SERIES = [
   { id: "ov-speed", group: "fixes", key: "speed", label: "speed (m/s)", color: "#2c6fbb" },
   { id: "ov-alt", group: "fixes", key: "alt", label: "altitude (m)", color: "#8c564b" },
-  { id: "ov-act", group: "seconds", key: "activity", label: "activity (g)", color: "#444" },
+  { id: "ov-act", group: "seconds", key: "activity", label: "movement (g)", color: "#444" },
 ];
 const HEIGHT = 40;
 const AXIS_H = 24;

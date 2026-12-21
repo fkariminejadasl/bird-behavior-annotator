@@ -1,8 +1,8 @@
 // The navigator: the whole recording of one bird. Where there are records it
 // is coloured by the annotation, else the GT label, else the pred label, else
-// grey. The box is the
-// time shown in the overview: drag it, or its edges; click elsewhere to move
-// it there; the mouse wheel makes it longer or shorter.
+// grey. The box is the time shown in the overview: drag it, or its edges; the
+// mouse wheel makes it longer or shorter. A click (no drag) puts the box and
+// the IMU window there, the IMU window centred on the click.
 
 import * as T from "./timefmt.js";
 
@@ -122,11 +122,15 @@ export class Navigator {
       this.mode = "move";
     }
     this.grab = t - this.a;
+    this.downT = t;
+    this.downX = e.clientX;
+    this.moved = false;
     e.preventDefault();
   }
 
   drag(e) {
     if (!this.mode) return;
+    if (Math.abs(e.clientX - this.downX) > 3) this.moved = true; // not hand jitter
     const rect = this.canvas.getBoundingClientRect();
     const t = this.xt(e.clientX - rect.left);
     if (this.mode === "move") {
@@ -151,7 +155,7 @@ export class Navigator {
   up() {
     if (!this.mode) return;
     this.mode = null;
-    this.onRange(this.a, this.b);
+    this.onRange(this.a, this.b, this.moved ? null : this.downT);
   }
 
   hover(e) {

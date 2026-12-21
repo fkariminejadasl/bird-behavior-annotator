@@ -69,13 +69,29 @@ export async function selftest(bba) {
   await settle();
   check("Space: play moves the cursor", S().cursor > c0, `${c0} -> ${S().cursor}`);
 
-  // Overview: click near the right end moves the IMU window there
+  // Overview: a click puts that moment in the middle of the IMU window: the
+  // first record at or after it is about half a window in (gaps squeezed)
   const ov = bba.overview.plots[0];
   const before = S().win.start;
-  mouse(ov.over, "mousedown", ov.over.clientWidth * 0.9);
+  const clicked = ov.posToVal(ov.over.clientWidth * 0.5, "x");
+  mouse(ov.over, "mousedown", ov.over.clientWidth * 0.5);
   window.dispatchEvent(new MouseEvent("mouseup"));
   await settle();
-  check("overview click moves the window", S().win.start !== before, `${before} -> ${S().win.start}`);
+  const wc = S().win;
+  const k = wc.t.findIndex((t) => t >= clicked);
+  const xk = k >= 0 ? wc.x[k] : -1;
+  const early = wc.start === S().bird.first; // too close to the start for half a window
+  check("overview click: the IMU plot is centred there", wc.start !== before
+    && (early || Math.abs(xk - S().len / 2) <= 0.55), `record at x ${xk} of ${S().len} s`);
+  check("the cursor is at the clicked moment", Math.abs(S().cursor - clicked) < 1 || S().cursor === wc.t[k],
+    `${clicked} -> ${S().cursor}`);
+
+  // A "?" opens its explanation; Esc closes it
+  document.querySelector('button.help[data-help="overview"]').click();
+  const box = document.getElementById("help-box");
+  check("? shows an explanation", box && box.textContent.includes("movement"));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  check("Esc closes it", !document.getElementById("help-box"));
 
   // Navigator: drag the box to the middle
   const canvas = document.getElementById("navigator");
@@ -115,6 +131,10 @@ export async function selftest(bba) {
   [...document.querySelectorAll("#len button")].find((b) => Number(b.dataset.v) === lenBefore)?.click();
   await settle();
   console.log(`SELFTEST DONE ${failed} failed`);
+  // ?selftest&look=help leaves the overview's explanation open, to look at
+  if (new URLSearchParams(location.search).get("look") === "help") {
+    document.querySelector('button.help[data-help="overview"]').click();
+  }
 }
 
 async function mapChecks(bba, check, settle, S) {
