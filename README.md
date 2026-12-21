@@ -3,8 +3,8 @@
 Annotate bird accelerometer (IMU) data record by record, with a map, GPS plots
 and video. A small web app that runs on your own computer.
 
-**In development.** Done: the viewer with the map, read only (sessions 2-3).
-Next: labeling; see [docs/status.md](docs/status.md).
+**In development.** Done: the viewer with the map, and labeling with export
+(sessions 1-4). Next: many birds at once; see [docs/status.md](docs/status.md).
 
 ## Install
 
@@ -33,8 +33,8 @@ What the page shows, top to bottom:
 | part | what it does |
 |---|---|
 | map (left) | the bird's track in the overview time. Each fix is coloured by the most common label of its burst; a dark ring: more labels; grey: none. Hover a fix: its labels as coloured blocks. Click it: the IMU window goes there. The thick line is where the bird was during the IMU window, the orange dot the cursor |
-| info panel (right) | the moment at the cursor: time, fix, position, GT and pred labels |
-| whole recording | the bird's whole recording, coloured by GT, else pred. The box is the time of the overview (1 day at first): drag it, or its edges |
+| info panel (right) | the moment at the cursor: time, fix, position, your label, GT and pred labels |
+| whole recording | the bird's whole recording, coloured by your label, else GT, else pred. The box is the time of the overview (1 day at first): drag it, or its edges |
 | overview | GPS speed, altitude and activity in that time. The orange box is the IMU window: click or drag to move it |
 | IMU window | x, y, z of 10 s of data, with the annotation, GT and pred lanes above (pred paler where the confidence is low). Gaps between bursts are drawn as 0.5 s, with a dashed line: time to the next burst, its speed and altitude |
 
@@ -49,13 +49,58 @@ What the page shows, top to bottom:
 | y fixed / y auto | y axis -2.5 to 2.5 g, or fit to the window |
 | UTC / Local | times in UTC or Dutch time |
 | Light, OSM, Satellite, NL aerial (on the map) | the background map. NL aerial: 8 cm aerial photos, Netherlands only |
-| Colour (on the map) | colour the fixes by best (GT, else pred), GT or pred |
+| Colour (on the map) | colour the fixes by best (your label, else GT, else pred), annotation, GT or pred |
 | Fit (on the map) | show the whole track |
 
 The background maps need internet; without it the track still shows. A data
 set without positions (as the goose file) has no map.
 
 The browser remembers these settings, and where you were in each dataset.
+
+## Label
+
+The first time, the app asks your name. Your labels go to
+`labels_<name>.sqlite` in the dataset folder, saved at each change, with a
+history of every change (who, when, what).
+
+1. Select records: drag over them in the IMU plot. Double-click: the whole
+   burst. Shift+drag in the overview: a long stretch, many bursts at once.
+   Snap `record` (default) selects whole records, `1 s` whole seconds.
+2. Press a number key (1-9, 0, as on the buttons of the Label bar), or click
+   a button. The annotation lane shows the label.
+
+| key or button | action |
+|---|---|
+| 1-9, 0 | label the selection |
+| Delete, Erase | erase the labels in the selection |
+| G, Copy GT | the GT labels become yours in the selection (unlabeled where GT has none) |
+| P, Copy pred | the same with the pred labels |
+| Ctrl+Z, Undo | take back the last change; again for the one before |
+| Esc | no selection |
+
+A label is stored per run of records: it stops at a gap over 0.5 s and where
+a new fix starts, as the GT bouts.
+
+## Export
+
+**Export...** in the Label bar, or on the command line:
+
+```bash
+python -m bird_behavior_annotator export data_dataset --annotator fatemeh --fill-gt
+```
+
+One row per record of the imported CSV, without header, your label in the
+label column (-1: none):
+
+- `--format starts` (default): 8 columns, as `starts.csv`, for training;
+  `--format app`: 12 or 13 columns, as the CSV of bird-behavior-map.
+- `--fill-gt`: where you did not label, the GT label.
+- `--only-labeled`: leave out the rows without a label.
+- `--out FILE`; by default `export_<name>_<format>.csv` in the dataset folder.
+  `--annotator` is not needed when there is one label file.
+
+Without your labels and with `--fill-gt`, the export gives back the rows of
+the imported CSV (numbers with 6 decimals, speed in m/s).
 
 ## Import a CSV
 
@@ -107,6 +152,7 @@ taken in file order. A row repeated exactly is kept once.
 | `gt.parquet` | GT bout: start, end, label |
 | `pred.parquet` | run of records with one pred label and confidence |
 | `dataset.json` | class set, sample rate, source file, counts |
+| `labels_<name>.sqlite` | your labels and their history (made by the app) |
 
 Parquet is a compact table file; pandas reads it with `pd.read_parquet`. The
 exact columns are in `bird_behavior_annotator/importer.py`.

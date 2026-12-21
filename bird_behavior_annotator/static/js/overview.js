@@ -1,5 +1,6 @@
 // The overview: GPS speed, altitude and activity over the time chosen on the
 // navigator. An orange box marks the IMU window; click or drag to move it.
+// Shift+drag selects a long stretch, to label it at once.
 
 import * as T from "./timefmt.js";
 
@@ -8,7 +9,7 @@ const SERIES = [
   { id: "ov-alt", group: "fixes", key: "alt", label: "altitude (m)", color: "#8c564b" },
   { id: "ov-act", group: "seconds", key: "activity", label: "activity (g)", color: "#444" },
 ];
-const HEIGHT = 50;
+const HEIGHT = 40;
 const AXIS_H = 24;
 
 // Lines break where two points are further apart than this
@@ -27,8 +28,11 @@ function withBreaks(t, v, maxGap) {
 
 export class Overview {
   // altitude: false hides the altitude plot (the CSV has no altitude column)
-  constructor({ onSeek, altitude = true }) {
+  constructor({ onSeek, onSelect, altitude = true }) {
     this.onSeek = onSeek;
+    this.onSelect = onSelect; // (t0, t1): a Shift+drag, in ms
+    this.sel = null; // the selection, {t0, t1} in ms
+    this.selecting = null; // the start of a Shift+drag
     this.series = SERIES.filter((s) => altitude || s.key !== "alt");
     if (!altitude) document.getElementById("ov-alt").style.display = "none";
     this.start = 0;
@@ -37,7 +41,14 @@ export class Overview {
     this.data = null;
     this.plots = [];
     this.dragging = false;
-    window.addEventListener("mouseup", () => { this.dragging = false; });
+    window.addEventListener("mouseup", () => {
+      this.dragging = false;
+      if (this.selecting != null) {
+        const { t0, t1 } = this.sel || {};
+        this.selecting = null;
+        if (t1 > t0) this.onSelect(t0, t1);
+      }
+    });
     this.make();
   }
 
@@ -64,8 +75,23 @@ export class Overview {
         hooks: { draw: [(u) => self.draw(u, s)] },
       }, [[], []], el);
       u.over.style.cursor = "pointer";
-      u.over.addEventListener("mousedown", (e) => { self.dragging = true; self.seek(u, e); });
-      u.over.addEventListener("mousemove", (e) => { if (self.dragging) self.seek(u, e); });
+      u.over.addEventListener("mousedown", (e) => {
+        if (e.shiftKey) {
+          self.selecting = u.posToVal(e.offsetX, "x");
+          self.setSelection(null);
+        } else {
+          self.dragging = true;
+          self.seek(u, e);
+        }
+      });
+      u.over.addEventListener("mousemove", (e) => {
+        if (self.selecting != null) {
+          const t = u.posToVal(e.offsetX, "x");
+          self.setSelection({ t0: Math.min(t, self.selecting), t1: Math.max(t, self.selecting) });
+        } else if (self.dragging) {
+          self.seek(u, e);
+        }
+      });
       return u;
     });
     if (this.data) this.setData(this.data, this.start, this.end);
@@ -89,6 +115,11 @@ export class Overview {
       const g = ov[s.group];
       this.plots[k].setData(withBreaks(g.t, g[s.key], maxGap));
     });
+  }
+
+  setSelection(sel) {
+    this.sel = sel;
+    for (const p of this.plots) p.redraw(false, false);
   }
 
   setWindow(w0, w1) {
@@ -120,6 +151,12 @@ export class Overview {
       ctx.strokeStyle = "#e67e00";
       ctx.lineWidth = dpr;
       ctx.strokeRect(x0, top, w, height);
+    }
+    if (this.sel) {
+      const x0 = u.valToPos(this.sel.t0, "x", true);
+      const x1 = u.valToPos(this.sel.t1, "x", true);
+      ctx.fillStyle = "rgba(44, 111, 187, 0.25)";
+      ctx.fillRect(x0, top, Math.max(x1 - x0, 2 * dpr), height);
     }
     ctx.font = `${11 * dpr}px system-ui, sans-serif`;
     ctx.textBaseline = "top";

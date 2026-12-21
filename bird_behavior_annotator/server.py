@@ -11,11 +11,14 @@ import webbrowser
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from bird_behavior_annotator.dataset import Dataset
+from bird_behavior_annotator.export import FORMATS, export_csv
+from bird_behavior_annotator.labels import Labels
 
 STATIC = Path(__file__).parent / "static"
 
@@ -25,10 +28,48 @@ mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
 
 
+class Edit(BaseModel):
+    annotator: str
+    action: str  # set, erase, copy_gt, copy_pred
+    device: int
+    start: int  # ms
+    end: int
+    label: int | None = None
+
+
+class Annotator(BaseModel):
+    annotator: str
+
+
+class Export(BaseModel):
+    annotator: str
+    format: str = "starts"
+    fill_gt: bool = False
+    only_labeled: bool = False
+
+
 def create_app(folder: Path) -> FastAPI:
     ds = Dataset(folder)
     app = FastAPI(title="bird-behavior-annotator")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    files = {}  # annotator name: their Labels
+    lock = threading.Lock()
+
+    def labels(name: str | None) -> Labels | None:
+        """The labels file of an annotator, opened once; None for no name."""
+        if not name:
+            return None
+        with lock:
+            if name not in files:
+                try:
+                    files[name] = Labels(ds, name)
+                except ValueError as e:
+                    raise HTTPException(400, str(e))
+            return files[name]
+
+    def frame(name: str | None):
+        lab = labels(name)
+        return lab.frame() if lab else None
 
     @app.get("/")
     def page():
@@ -44,8 +85,12 @@ def create_app(folder: Path) -> FastAPI:
         start: int,
         seconds: float = Query(10, gt=0, le=3600),
         squeeze: bool = True,
+        annotator: str | None = None,
     ):
-        return ds.window(device, start, seconds, squeeze)
+        w = ds.window(device, start, seconds, squeeze)
+        lab = labels(annotator)
+        w["ann"] = lab.intervals(device, w["start"], w["end"]) if lab and w["t"] else []
+        return w
 
     @app.get("/api/seek_back")
     def seek_back(
@@ -64,16 +109,57 @@ def create_app(folder: Path) -> FastAPI:
         return ds.overview(device, start, end, points)
 
     @app.get("/api/track")
-    def track(device: int, start: int, end: int):
-        return ds.track(device, start, end)
+    def track(device: int, start: int, end: int, annotator: str | None = None):
+        return ds.track(device, start, end, frame(annotator))
 
     @app.get("/api/burst_labels")
-    def burst_labels(device: int, t: int):
-        return ds.burst_labels(device, t)
+    def burst_labels(device: int, t: int, annotator: str | None = None):
+        burst = ds.burst_labels(device, t)
+        lab = labels(annotator)
+        if burst and lab:
+            burst["ann"] = [
+                iv
+                for iv in lab.intervals(device, burst["t_start"], burst["t_end"])
+                if iv["t_start"] >= burst["t_start"]
+            ]
+        return burst
 
     @app.get("/api/navigator")
-    def navigator(device: int, buckets: int = Query(1000, gt=0, le=5000)):
-        return ds.navigator(device, buckets)
+    def navigator(
+        device: int,
+        buckets: int = Query(1000, gt=0, le=5000),
+        annotator: str | None = None,
+    ):
+        return ds.navigator(device, buckets, frame(annotator))
+
+    @app.post("/api/edit")
+    def edit(e: Edit):
+        try:
+            return labels(e.annotator).edit(e.action, e.device, e.start, e.end, e.label)
+        except ValueError as err:
+            raise HTTPException(400, str(err))
+
+    @app.post("/api/undo")
+    def undo(a: Annotator):
+        return labels(a.annotator).undo()
+
+    @app.get("/api/history")
+    def history(annotator: str, limit: int = Query(100, gt=0, le=10000)):
+        return labels(annotator).history(limit)
+
+    @app.post("/api/export")
+    def export(x: Export):
+        if x.format not in FORMATS:
+            raise HTTPException(400, f"format: one of {FORMATS}")
+        name = f"export_{x.annotator}_{x.format}.csv"
+        return export_csv(
+            ds,
+            ds.folder / name,
+            labels(x.annotator),
+            x.fill_gt,
+            x.format,
+            x.only_labeled,
+        )
 
     return app
 

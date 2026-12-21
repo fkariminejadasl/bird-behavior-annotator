@@ -95,6 +95,7 @@ export async function selftest(bba) {
   document.querySelector('#tz button[data-v="utc"]').click();
 
   if (bba.map) await mapChecks(bba, check, settle, S);
+  await labelChecks(bba, check, settle, S);
 
   // Put things back as they were
   [...document.querySelectorAll("#len button")].find((b) => Number(b.dataset.v) === lenBefore)?.click();
@@ -145,9 +146,101 @@ async function mapChecks(bba, check, settle, S) {
 
   // ?selftest&look=nl leaves the map on that basemap, with a popup open, to look at
   const look = new URLSearchParams(location.search).get("look");
-  if (look) {
-    document.querySelector(`.map-controls button[data-v="${look}"]`).click();
+  const basemap = look && document.querySelector(`.map-controls button[data-v="${look}"]`);
+  if (basemap) {
+    basemap.click();
     m.map.jumpTo({ center: [tr.lon[k], tr.lat[k]], zoom: 15 });
     m.popup.setLngLat([tr.lon[k], tr.lat[k]]).setHTML(m.burstHtml(tr.t[k], burst)).addTo(m.map);
+  }
+}
+
+// Labeling: drag, key, undo, double-click, copy pred, erase, export
+async function labelChecks(bba, check, settle, S) {
+  const press = (key, opts = {}) =>
+    document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...opts }));
+  const busy = async () => { await wait(300); await settle(); };
+  await bba.selectBird(S().bird.device);
+  await settle();
+  const u = bba.imu.plot;
+  const r = u.over.getBoundingClientRect();
+  const at = (x) => ({ clientX: r.left + u.valToPos(x, "x"), clientY: r.top + 20, bubbles: true });
+
+  // Drag over display seconds 0.2 to 1.2. uPlot moves its box on the next
+  // animation frame; headless Chrome may run none, then the drag's result is
+  // handed to the page as uPlot would.
+  const frames = await new Promise((done) => {
+    requestAnimationFrame(() => done(true));
+    setTimeout(() => done(false), 300);
+  });
+  if (frames) {
+    u.over.dispatchEvent(new MouseEvent("mousedown", { ...at(0.2), button: 0 }));
+    u.over.dispatchEvent(new MouseEvent("mousemove", at(0.7)));
+    await wait(100);
+    u.over.dispatchEvent(new MouseEvent("mousemove", at(1.2)));
+    await wait(100);
+    document.dispatchEvent(new MouseEvent("mouseup", at(1.2)));
+  } else {
+    bba.imu.onSelect(0.2, 1.2);
+  }
+  await settle();
+  const w = S().win;
+  const sel = S().sel;
+  const i0 = w.x.findIndex((x) => x + 0.05 > 0.2);
+  check(`drag on the IMU plot selects whole records${frames ? "" : " (no frames: drag handed over)"}`,
+    sel && sel.t0 === w.t[i0] && sel.t1 > sel.t0, JSON.stringify(sel));
+
+  press("1");
+  await busy();
+  let ann = S().win.ann;
+  check("key 1 labels the selection", ann.length > 0 && ann.every((a) => a.label === 0)
+    && ann[0].t_start === sel.t0, JSON.stringify(ann));
+  check("then no selection", S().sel === null);
+  check("the info panel shows the label", document.getElementById("info").textContent.includes(
+    S().info.classes.names[0]) || S().cursor < sel.t0);
+
+  press("z", { ctrlKey: true });
+  await busy();
+  check("Ctrl+Z undoes it", S().win.ann.length === 0, JSON.stringify(S().win.ann));
+
+  // Double-click: the whole burst; P: its pred labels become the annotation
+  u.over.dispatchEvent(new MouseEvent("dblclick", at(0.5)));
+  await busy();
+  const b = S().sel;
+  check("double-click selects the burst", b && b.t0 <= S().win.t[0] && b.t1 > b.t0, JSON.stringify(b));
+  const source = S().win.pred.length ? "pred" : "gt";
+  press(source === "pred" ? "p" : "g");
+  await busy();
+  ann = S().win.ann;
+  const want = S().win[source].filter((iv) => iv.t_start >= b.t0 && iv.t_end <= b.t1);
+  const same = want.length > 0 && want.every((iv) => ann.some((a) => a.label === iv.label
+    && a.t_start <= iv.t_start && a.t_end >= iv.t_end));
+  check(`copy ${source}: the annotation follows ${source}`, same, `${ann.length} vs ${want.length}`);
+
+  // Erase a part: the annotation gets a hole
+  bba.setSelection(ann[0].t_start + 200, ann[0].t_start + 400);
+  press("Delete");
+  await busy();
+  const hole = S().win.ann.filter((a) => a.t_start < ann[0].t_start + 400 && a.t_end > ann[0].t_start + 200);
+  check("Delete erases the selection", hole.length === 0, JSON.stringify(hole));
+  press("z", { ctrlKey: true });
+  await busy();
+  press("z", { ctrlKey: true });
+  await busy();
+  check("undo twice: back to no annotation", S().win.ann.length === 0);
+
+  const res = await fetch("/api/export", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ annotator: S().annotator, format: "app", fill_gt: true }),
+  }).then((x) => x.json());
+  const total = S().info.birds.reduce((n, x) => n + x.records, 0);
+  check("export: one row per record", res.rows === total, `${res.rows} of ${total}`);
+
+  // ?selftest&look=labels leaves some labels and a selection, to look at
+  if (new URLSearchParams(location.search).get("look") === "labels") {
+    bba.setSelection(S().win.t[0], S().win.t[30]);
+    press("4");
+    await busy();
+    bba.imu.onSelect(1.6, 3.0);
+    await settle();
   }
 }

@@ -69,9 +69,34 @@ Imports (24 cores; DuckDB capped at 2 GB):
     reads a hover, switches colour and basemap (headless Chrome with
     software WebGL). Screenshots checked on the four test files.
 
+- Session 4 (2026-12-21), annotation:
+  - `labels.py`: `labels_<name>.sqlite` per annotator, with `labels` (one row
+    per run of records with one label) and `edits` (the history; each change
+    stores what it replaced, so undo goes back one change at a time).
+  - On the page: the name asked once (kept in the browser, shown in the
+    header, can be changed); select by drag on the IMU plot (whole records,
+    or whole seconds), double-click (the burst), Shift+drag on the overview
+    (a long stretch); label keys 1-9, 0 and buttons with the class colours;
+    Delete, G (copy GT), P (copy pred), Ctrl+Z, Esc; a status line says what
+    was saved. The annotation lane, info panel, navigator and map show the
+    labels; the map can colour by annotation.
+  - `export.py` and `python -m bird_behavior_annotator export`, and an Export
+    button: starts (8 columns) or app (12-13) format, fill with GT, only
+    labeled rows. Without labels and with fill, it gives back the rows of the
+    imported CSV (checked on the three test files).
+  - Dataset layout version 2: GT and pred runs know their fix (`fix_t`), so
+    the export matches each record to one run, also where bursts overlap.
+    A version 1 folder says to import again with `--force`.
+  - 41 tests (new: labels, export, the server's labeling calls; the browser
+    self-test now drags, labels, undoes, copies pred or GT, erases, exports).
+  - Large file, bird 243365: labeling 10 s or a whole day (2,037 records,
+    194 runs) 21-22 ms; undo 22 ms; map track of 3 months with labels 118 ms;
+    export of all 11,441,908 records 11 s, at most 2.4 GB of memory.
+
 ## Next
 
-- Session 4, annotation. See the session table in `docs/design.md`.
+- Session 5, many birds: all-birds mode, trails, population at the cursor
+  time, Play. See the session table in `docs/design.md`.
 
 ## Open points
 
@@ -86,8 +111,13 @@ Imports (24 cores; DuckDB capped at 2 GB):
   it shows as a 1-record burst; 116 bursts overlap the next one.
 - Fixes at latitude 0 and longitude 0 (664 in Simon's file) are kept in the
   dataset, and left out of the map and of the positions.
-- Viewer: the annotation lane is empty until session 4. Play moves only the
-  cursor; with a video (session 6) it will follow the video.
+- Play moves only the cursor; with a video (session 6) it will follow it.
+- Dataset folders made before 2026-12-21 (layout 1) must be imported again,
+  with `--force`; label files are kept. In the scratch folder, `try_goose` is
+  such a folder (the four `ds_*` ones are done).
+- Headless Chrome runs no animation frames, so the self-test cannot drive
+  uPlot's own drag; it hands the drag range to the page instead. A real drag
+  is to be tried by hand.
 - Map: a track over 3 months of the busiest bird of Simon's file is 124k
   fixes, 6.3 MB, 0.5 s from the server. Fine now; thin it out if it gets slow.
 - Map tiles are free services, used without a key: Esri (light, satellite),

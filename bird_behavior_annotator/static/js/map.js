@@ -31,7 +31,7 @@ const BASEMAPS = [
     attribution: 'Luchtfoto &copy; <a href="https://www.beeldmateriaal.nl">Beeldmateriaal Nederland</a>, PDOK',
   },
 ];
-const COLOR_BY = [["best", "best"], ["gt", "GT"], ["pred", "pred"]];
+const COLOR_BY = [["best", "best"], ["ann", "annotation"], ["gt", "GT"], ["pred", "pred"]];
 const UNLABELED = "#9e9e9e";
 const TRACK_GAP_MS = 30 * 60e3; // the track line breaks between fixes further apart
 const GAP_MS = 500; // the window path breaks at gaps between bursts
@@ -131,7 +131,7 @@ export class MapView {
     const basemaps = BASEMAPS.map((b) => `<button data-v="${b.id}">${b.name}</button>`).join("");
     const options = COLOR_BY.map(([v, name]) => `<option value="${v}">${name}</option>`).join("");
     div.innerHTML = `<span class="group basemaps">${basemaps}</span>
-      <label title="Colour of each fix: the most common label of its burst. Best: GT, else pred.">Colour <select>${options}</select></label>
+      <label title="Colour of each fix: the most common label of its burst. Best: your label, else GT, else pred.">Colour <select>${options}</select></label>
       <button class="fit" title="Show the whole track">Fit</button>`;
     this.el.appendChild(div);
     const mark = () => div.querySelectorAll(".basemaps button").forEach((b) => b.classList.toggle("on", b.dataset.v === this.basemap));
@@ -191,14 +191,19 @@ export class MapView {
     const alt = b.alt != null ? `, ${Math.round(b.alt)} m` : "";
     return `<div class="pop"><div>${T.dateTime(t)} ${T.zoneName()}</div>
       <div class="muted">${b.n_records} records${speed}${alt}</div>
+      ${b.ann ? `<div class="lane"><span>annotation</span><div class="blks">${blocks(b.ann)}</div></div>` : ""}
       <div class="lane"><span>GT</span><div class="blks">${blocks(b.gt)}</div></div>
       <div class="lane"><span>pred</span><div class="blks">${blocks(b.pred)}</div></div></div>`;
   }
 
-  pick(gt, pred, gtMixed, predMixed) {
-    if (this.colorBy === "gt") return [gt, gtMixed];
-    if (this.colorBy === "pred") return [pred, predMixed];
-    return gt != null ? [gt, gtMixed] : [pred, predMixed]; // best; the annotation comes in session 4
+  // The label to colour by, and whether there are more: from {ann, gt, pred},
+  // each [label, mixed]. Best: the annotation, else GT, else pred.
+  pick(labels) {
+    if (this.colorBy !== "best") return labels[this.colorBy] || [null, false];
+    for (const k of ["ann", "gt", "pred"]) {
+      if (labels[k] && labels[k][0] != null) return labels[k];
+    }
+    return [null, false];
   }
 
   setTrack(tr) {
@@ -226,7 +231,11 @@ export class MapView {
     if (!tr) return;
     const colors = this.classes.colors;
     const features = tr.t.map((t, i) => {
-      const [label, mixed] = this.pick(tr.gt[i], tr.pred[i], tr.gt_mixed[i], tr.pred_mixed[i]);
+      const [label, mixed] = this.pick({
+        ann: tr.ann ? [tr.ann[i], tr.ann_mixed[i]] : null,
+        gt: [tr.gt[i], tr.gt_mixed[i]],
+        pred: [tr.pred[i], tr.pred_mixed[i]],
+      });
       return {
         type: "Feature",
         geometry: { type: "Point", coordinates: [tr.lon[i], tr.lat[i]] },
@@ -247,14 +256,17 @@ export class MapView {
         features.push({ type: "Feature", properties: { color: run.color }, geometry: { type: "LineString", coordinates: run.coords } });
       }
     };
-    let gi = 0, pi = 0;
+    const sets = { ann: w.ann || [], gt: w.gt, pred: w.pred };
+    const at = { ann: 0, gt: 0, pred: 0 }; // the interval to look at, per set
     for (let i = 0; i < (w.lat || []).length; i++) {
       const t = w.t[i];
-      while (gi < w.gt.length && w.gt[gi].t_end <= t) gi++;
-      while (pi < w.pred.length && w.pred[pi].t_end <= t) pi++;
-      const gt = gi < w.gt.length && w.gt[gi].t_start <= t ? w.gt[gi].label : null;
-      const pred = pi < w.pred.length && w.pred[pi].t_start <= t ? w.pred[pi].label : null;
-      const [label] = this.pick(gt, pred);
+      const labels = {};
+      for (const [k, list] of Object.entries(sets)) {
+        while (at[k] < list.length && list[at[k]].t_end <= t) at[k]++;
+        const iv = list[at[k]];
+        labels[k] = [iv && iv.t_start <= t ? iv.label : null, false];
+      }
+      const [label] = this.pick(labels);
       const color = label == null ? UNLABELED : colors[label] || "#000";
       const pos = w.lat[i] == null ? null : [w.lon[i], w.lat[i]];
       const gap = i > 0 && w.t[i] - w.t[i - 1] > GAP_MS;

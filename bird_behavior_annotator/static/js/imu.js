@@ -1,5 +1,6 @@
 // The IMU plot: x, y, z of the IMU window, with the label lanes above it,
-// dividers between bursts, and the cursor.
+// dividers between bursts, the cursor and the selection. Click: cursor; drag:
+// select; double-click: select the burst.
 //
 // Its x axis is in display seconds from the window's first record: with gaps
 // squeezed, a gap is drawn as 0.5 s. this.t and this.x hold, per record, its
@@ -15,7 +16,7 @@ const LANE_H = 15;
 const LANE_GAP = 3;
 const TOP_PAD = 4 + LANES.length * (LANE_H + LANE_GAP) + 4;
 const AXIS_COLORS = ["#d7301f", "#1a9850", "#2166ac"];
-const LEGEND_H = 34; // the x y z values under the plot
+const LEGEND_H = 0; // no legend: the title says which colour is x, y, z
 
 function autoRange(min, max) {
   if (min == null || max == null) return [-1, 1];
@@ -24,12 +25,16 @@ function autoRange(min, max) {
 }
 
 export class ImuPlot {
-  constructor(el, classes, { onCursor, onWheel }) {
+  constructor(el, classes, { onCursor, onWheel, onSelect, onBurst }) {
     this.el = el;
     this.classes = classes;
     this.onCursor = onCursor;
+    this.onSelect = onSelect; // (a, b): a drag from display x a to b
+    this.onBurst = onBurst; // (fix time): a double-click on a burst
     this.t = [];
     this.x = [];
+    this.f = [];
+    this.sel = null; // the selection, {t0, t1} in ms
     this.dividers = [];
     this.segs = { annotation: [], GT: [], pred: [] };
     this.cursorX = null;
@@ -68,11 +73,17 @@ export class ImuPlot {
         { size: 78, label: "acceleration (g)", labelSize: 16 },
       ],
       series,
-      cursor: { drag: { x: false, y: false } },
+      cursor: { drag: { x: true, y: false, setScale: false } },
       hooks: {
         draw: [(u) => self.draw(u)],
-        ready: [(u) => u.over.addEventListener("click", (e) => self.click(e))],
+        setSelect: [(u) => self.selected(u)],
+        ready: [(u) => {
+          u.over.addEventListener("mousedown", (e) => { self.downX = e.clientX; });
+          u.over.addEventListener("click", (e) => self.click(e));
+          u.over.addEventListener("dblclick", (e) => self.dblclick(e));
+        }],
       },
+      legend: { show: false },
     };
     return new uPlot(opts, [[], [], [], []], this.el);
   }
@@ -103,6 +114,7 @@ export class ImuPlot {
   setData(win, length, cursorMs) {
     this.t = win.t;
     this.x = win.x;
+    this.f = win.f;
     this.length = length;
     const fixes = new Map((win.fixes || []).map((f) => [f.t, f]));
     const xs = [], ax = [], ay = [], az = [], dividers = [];
@@ -121,6 +133,7 @@ export class ImuPlot {
       xs.push(win.x[i]); ax.push(win.ax[i]); ay.push(win.ay[i]); az.push(win.az[i]);
     }
     this.dividers = dividers;
+    this.segs.annotation = this.toSegs(win.ann || []);
     this.segs.GT = this.toSegs(win.gt || []);
     this.segs.pred = this.toSegs(win.pred || []);
     this.cursorX = cursorMs == null || !win.t.length ? null : this.xOf(cursorMs);
@@ -145,7 +158,33 @@ export class ImuPlot {
     return segs;
   }
 
+  // A drag ended: hand the selected display range over, and hide uPlot's box
+  selected(u) {
+    const { left, width } = u.select;
+    if (width < 3) return;
+    const a = u.posToVal(left, "x");
+    const b = u.posToVal(left + width, "x");
+    u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
+    this.onSelect(a, b);
+  }
+
+  // The record under the mouse
+  recordAt(e) {
+    const v = this.plot.posToVal(e.offsetX, "x");
+    return Math.max(0, upperBound(this.x, v) - 1);
+  }
+
+  dblclick(e) {
+    if (this.x.length) this.onBurst(this.f[this.recordAt(e)]);
+  }
+
+  setSelection(sel) {
+    this.sel = sel;
+    this.plot.redraw(false, false);
+  }
+
   click(e) {
+    if (Math.abs(e.clientX - this.downX) > 3) return; // the end of a drag
     if (!this.x.length) return;
     const v = this.plot.posToVal(e.offsetX, "x");
     const i = Math.max(0, upperBound(this.x, v) - 1);
@@ -234,6 +273,23 @@ export class ImuPlot {
       if (text && x + 3 * dpr > free) {
         ctx.fillText(text, x + 3 * dpr, top + 8 * dpr);
         free = x + 3 * dpr + ctx.measureText(text).width + 8 * dpr;
+      }
+    }
+
+    // Selection: a blue band over the lanes and the plot
+    if (this.sel && this.t.length) {
+      const i0 = lowerBound(this.t, this.sel.t0);
+      const i1 = lowerBound(this.t, this.sel.t1) - 1;
+      if (i0 <= i1) {
+        const x0 = Math.max(left, px(this.x[i0]));
+        const x1 = Math.min(left + width, px(this.x[i1] + STEP_S));
+        ctx.restore();
+        ctx.save();
+        ctx.fillStyle = "rgba(44, 111, 187, 0.18)";
+        ctx.fillRect(x0, 0, Math.max(x1 - x0, dpr), top + height);
+        ctx.strokeStyle = "rgba(44, 111, 187, 0.8)";
+        ctx.lineWidth = dpr;
+        ctx.strokeRect(x0, dpr, Math.max(x1 - x0, dpr), top + height - dpr);
       }
     }
 

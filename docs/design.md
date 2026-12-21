@@ -144,12 +144,17 @@ files without cutting them.
     video. Read only.
   - **pred**: the model's labels, one per segment (1 s), faded where the
     confidence is low. Read only.
-- Drag on the IMU plot (or the overview plot for long stretches) to select; a
-  number key or a button sets the annotation. Snap to records (50 ms) by
-  default, or to 1 s.
+- Drag on the IMU plot (or Shift+drag on the overview plot for long
+  stretches) to select; a number key or a button sets the annotation. Snap to
+  records (50 ms) by default, or to 1 s.
 - Double-click a burst: select all of it. Erase (Delete key). Copy pred or
   Copy GT: copy that lane into the annotation for the selection, quick when the
-  model or the old label is right. Undo (Ctrl+Z).
+  model or the old label is right; where that lane has no label, the
+  annotation is left empty. Undo (Ctrl+Z), again and again.
+- An annotation is stored per run of records, as the GT bouts: a label set
+  over many bursts becomes one stretch per run (cut at gaps over 0.5 s and at
+  new fixes), with its record count. Touching stretches with one label in one
+  run are joined. Each change stores what it replaced, for undo.
 - Saved at once to `labels_<annotator>.sqlite` in the dataset folder (safe if
   the laptop shuts down). The app asks the annotator's name on first start.
   The file starts empty. Every change also goes to an edit history table (who,
@@ -192,9 +197,9 @@ stays low; writes sorted by bird and time). By default next to the CSV, named
 | `fixes.parquet` | fix | device, t, lat, lon, alt, speed |
 | `bursts.parquet` | burst (all records of one fix) | device, t_start, t_end, n_records, fix_t |
 | `seconds.parquet` | second with records | device, t, n_records, activity = sqrt(var x + var y + var z) |
-| `pred.parquet` | run of records with one pred label and confidence (usually one segment) | device, t_start, t_end, label, confidence, n_records, model |
-| `gt.parquet` | GT bout from the CSV | device, t_start, t_end, label, n_records |
-| `labels_<annotator>.sqlite` | annotation interval, and edit | device, t_start, t_end, label, annotator, time |
+| `pred.parquet` | run of records with one pred label and confidence (usually one segment) | device, t_start, t_end, label, confidence, n_records, fix_t, model |
+| `gt.parquet` | GT bout from the CSV | device, t_start, t_end, label, n_records, fix_t |
+| `labels_<annotator>.sqlite` | annotation stretch (`labels`), and change (`edits`) | labels: device, t_start, t_end, label, n_records, time; edits: id, time, annotator, action, device, t_start, t_end, label, before (JSON), undone |
 | `dataset.json` | | class set, sample rate, y range, source file, counts |
 | `videos.csv` | video | optional |
 
@@ -217,7 +222,10 @@ stays low; writes sorted by bird and time). By default next to the CSV, named
 - Export: the annotation (or annotation, else GT) in the label column of the
   8-column `starts.csv` format and the GT column of the 12/13-column app
   format, so bird-behavior can train on them. fix_t and idx are kept, so
-  the export gives back the original rows.
+  the export gives back the original rows (checked on the three test files).
+  Each record takes the run that starts last at or before it, of its own fix
+  (GT, pred) or bird (annotation): one row per record, also where bursts
+  overlap.
 - IMU window queries: records of one bird in a time range. Over about 20,000
   records, the server sends min and max per pixel column instead (looks the
   same, stays fast).

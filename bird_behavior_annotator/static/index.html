@@ -13,6 +13,7 @@
   <span id="dataset" class="muted"></span>
   <label>Bird <select id="bird"></select></label>
   <span class="spacer"></span>
+  <span id="annotator" title="Your labels are saved under this name"></span>
   <span class="group" id="tz">
     <button data-v="utc" title="Times in UTC">UTC</button><button data-v="local" title="Times in Dutch time (Europe/Amsterdam)">Local</button>
   </span>
@@ -24,20 +25,35 @@
 </section>
 
 <section id="nav-wrap">
-  <div class="title">Whole recording <span class="hint">colour: GT label, else pred; grey: no label. Drag the box, or its edges: the time shown in the overview.</span></div>
+  <div class="title">Whole recording <span class="hint">colour: your label, else GT, else pred; grey: no label. Drag the box, or its edges: the time shown in the overview.</span></div>
   <canvas id="navigator"></canvas>
 </section>
 
 <section id="overview">
-  <div class="title">Overview <span class="hint">orange box: the IMU window. Click or drag to move it.</span></div>
+  <div class="title">Overview <span class="hint">orange box: the IMU window. Click or drag to move it. Shift+drag: select a long stretch to label.</span></div>
   <div id="ov-speed" class="ov"></div>
   <div id="ov-alt" class="ov"></div>
   <div id="ov-act" class="ov"></div>
 </section>
 
 <section id="imu-wrap">
-  <div class="title">IMU window <span id="imu-note" class="hint"></span></div>
+  <div class="title">IMU window <span class="hint xyz"><b style="color:#d7301f">x</b> <b style="color:#1a9850">y</b> <b style="color:#2166ac">z</b> in g.</span> <span id="imu-note" class="hint"></span></div>
   <div id="imu"></div>
+</section>
+
+<section id="labelbar">
+  <span class="title">Label</span>
+  <span id="label-buttons"></span>
+  <button id="erase" title="Delete key">Erase</button>
+  <button id="copy-gt" title="G key: the GT labels become yours, in the selection">Copy GT</button>
+  <button id="copy-pred" title="P key: the pred labels become yours, in the selection">Copy pred</button>
+  <button id="undo" title="Ctrl+Z">Undo</button>
+  <span class="muted">Snap:</span>
+  <span class="group" id="snap">
+    <button data-v="record" title="The selection covers whole records">record</button><button data-v="second" title="The selection covers whole seconds">1 s</button>
+  </span>
+  <button id="export">Export&hellip;</button>
+  <span id="status" class="muted"></span>
 </section>
 
 <footer id="controls">
@@ -51,8 +67,30 @@
     <button data-v="fixed" title="Same y range in every window">y fixed</button><button data-v="auto" title="y range fits the window">y auto</button>
   </span>
   <button id="play" title="Space">&#9654; Play</button>
-  <span class="keys">Keys: &larr; &rarr; half window &middot; Shift+&larr; &rarr; previous / next burst &middot; Space play &middot; mouse wheel on the IMU plot: window length &middot; click the IMU plot: cursor</span>
+  <span class="keys" title="&larr; &rarr;: half a window back, on&#10;Shift+&larr; &rarr;: previous, next burst&#10;Space: play&#10;Mouse wheel on the IMU plot: window length&#10;Click the IMU plot: cursor&#10;Drag on the IMU plot: select records; Shift+drag on the overview: a long stretch&#10;Double-click the IMU plot: select the burst&#10;1-9, 0: label the selection&#10;Delete: erase it&#10;G, P: copy GT, pred into it&#10;Ctrl+Z: undo&#10;Esc: no selection">Keys: hover here</span>
 </footer>
+
+<div id="name-dialog" class="dialog" hidden>
+  <div class="box">
+    <b>Your name</b>
+    <p>Your labels are saved under this name, in <code>labels_<i>name</i>.sqlite</code> in the dataset folder. Letters, digits, - and _ only.</p>
+    <input id="name-input" maxlength="40" autocomplete="off"> <button id="name-ok">OK</button>
+    <div id="name-error" class="err"></div>
+  </div>
+</div>
+
+<div id="export-dialog" class="dialog" hidden>
+  <div class="box">
+    <b>Export your labels</b>
+    <p>One row per record, as the imported CSV, with your label in the label column (-1: none). Written in the dataset folder.</p>
+    <label><input type="radio" name="exp-format" value="starts" checked> starts.csv format: 8 columns, for training</label><br>
+    <label><input type="radio" name="exp-format" value="app"> app format: 12-13 columns, with pred and positions</label><br>
+    <label><input type="checkbox" id="exp-fill"> where you did not label: the GT label</label><br>
+    <label><input type="checkbox" id="exp-only"> only rows with a label</label>
+    <p><button id="exp-go">Export</button> <button id="exp-close">Close</button></p>
+    <div id="exp-result"></div>
+  </div>
+</div>
 
 <script src="/static/vendor/uplot/uPlot.iife.min.js"></script>
 <script type="module" src="/static/js/app.js"></script>

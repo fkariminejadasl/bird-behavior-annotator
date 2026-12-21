@@ -26,10 +26,10 @@ The dataset folder, every file sorted by bird (device) and time:
     bursts.parquet   burst, all records of one fix:
                      device, t_start, t_end, n_records, fix_t
     seconds.parquet  second with records: device, t, n_records, activity
-    gt.parquet       GT bout: device, t_start, t_end, label, n_records
+    gt.parquet       GT bout: device, t_start, t_end, label, n_records, fix_t
     pred.parquet     run of records with one pred label and confidence (one
                      segment, or more): device, t_start, t_end, label,
-                     confidence, n_records, model
+                     confidence, n_records, fix_t, model
     dataset.json     class set, sample rate, y range, source file, counts
 
 - t_end is the last record's time + 50 ms, so 20 records last 1 s.
@@ -60,7 +60,7 @@ SAMPLE_RATE = 20  # records per second
 STEP_MS = 1000 // SAMPLE_RATE  # 50 ms from one record to the next
 GAP_MS = 500  # a longer step from one record to the next is a gap
 Y_RANGE = [-2.5, 2.5]  # g, the IMU y axis by default
-FORMAT = 1  # version of the dataset folder layout
+FORMAT = 2  # version of the dataset folder layout (2: fix_t in gt and pred)
 # DuckDB's memory cap; it spills to disk beyond. The 1.6 GB test CSV imports in
 # 15 s on 24 threads (23 s with 1GB), 34 s on 4 threads (33 s with 1GB).
 MEMORY_LIMIT = "2GB"
@@ -129,7 +129,7 @@ def _runs(src: str, label: str, keys: list[str], extra: str) -> str:
     )
     return f"""
         WITH s AS (
-            SELECT device, t, row, {", ".join(keys)},
+            SELECT device, t, row, fix_t, {", ".join(keys)},
                 CASE WHEN {changed}
                     OR t - lag(t) OVER w > INTERVAL {GAP_MS} MILLISECOND
                 THEN 1 ELSE 0 END AS new
@@ -143,7 +143,8 @@ def _runs(src: str, label: str, keys: list[str], extra: str) -> str:
         )
         SELECT device, min(t) AS t_start,
             max(t) + INTERVAL {STEP_MS} MILLISECOND AS t_end,
-            any_value({label}) AS label, {extra}count(*) AS n_records
+            any_value({label}) AS label, {extra}count(*) AS n_records,
+            any_value(fix_t) AS fix_t
         FROM r WHERE {label} >= 0
         GROUP BY device, run
         ORDER BY device, t_start

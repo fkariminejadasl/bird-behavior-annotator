@@ -4,6 +4,8 @@ python -m bird_behavior_annotator data.csv     (or a dataset folder) runs the ap
 
 python -m bird_behavior_annotator import data.csv [--out FOLDER] [--classes goose]
 python -m bird_behavior_annotator info FOLDER   (or the CSV it was made from)
+python -m bird_behavior_annotator export FOLDER --annotator NAME [--fill-gt]
+    [--format starts|app] [--only-labeled] [--out FILE]
 """
 
 import argparse
@@ -14,7 +16,9 @@ import duckdb
 
 from bird_behavior_annotator.classes import CLASS_SETS
 from bird_behavior_annotator.dataset import Dataset
+from bird_behavior_annotator.export import FORMATS, export_csv
 from bird_behavior_annotator.importer import default_folder, import_csv
+from bird_behavior_annotator.labels import Labels
 from bird_behavior_annotator.server import serve
 
 
@@ -112,7 +116,33 @@ def run_app(path: Path, out: Path | None, classes: str, port: int, browser: bool
     serve(folder, port, browser)
 
 
-COMMANDS = ["import", "info", "serve"]
+def run_export(args) -> None:
+    folder = (
+        default_folder(args.path) if args.path.suffix.lower() == ".csv" else args.path
+    )
+    ds = Dataset(folder)
+    names = sorted(p.stem[len("labels_") :] for p in folder.glob("labels_*.sqlite"))
+    name = args.annotator
+    if name is None and len(names) == 1:
+        name = names[0]
+    if name is None:
+        found = ", ".join(names) if names else "none"
+        raise ValueError(f"give --annotator; label files here: {found}")
+    if name not in names:
+        raise ValueError(f"no labels_{name}.sqlite in {folder}")
+    out = args.out or folder / f"export_{name}_{args.format}.csv"
+    r = export_csv(
+        ds, out, Labels(ds, name), args.fill_gt, args.format, args.only_labeled
+    )
+    gt = f", {r['gt_rows']:,} from GT" if args.fill_gt else ""
+    print(
+        f"{r['rows']:,} rows ({r['columns']} columns) in {r['path']}:"
+        f" {r['annotation_rows']:,} labeled by {name}{gt},"
+        f" {r['unlabeled_rows']:,} without a label (-1)"
+    )
+
+
+COMMANDS = ["import", "info", "serve", "export"]
 
 
 def main(argv=None):
@@ -157,6 +187,30 @@ def main(argv=None):
     )
     p = sub.add_parser("info", help="show what a dataset folder holds")
     p.add_argument("path", type=Path, help="dataset folder, or the CSV it came from")
+    p = sub.add_parser(
+        "export", help="write an annotation as a CSV, for training (one row per record)"
+    )
+    p.add_argument("path", type=Path, help="dataset folder, or the CSV it came from")
+    p.add_argument(
+        "--annotator", help="whose labels (labels_NAME.sqlite); not needed if one"
+    )
+    p.add_argument(
+        "--fill-gt", action="store_true", help="where not annotated, the GT label"
+    )
+    p.add_argument(
+        "--format",
+        choices=FORMATS,
+        default="starts",
+        help="starts: 8 columns as starts.csv (default); app: 12-13 as birdapp",
+    )
+    p.add_argument(
+        "--only-labeled", action="store_true", help="leave out rows without a label"
+    )
+    p.add_argument(
+        "--out",
+        type=Path,
+        help="CSV to write; default: export_NAME_FORMAT.csv in the dataset folder",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -166,6 +220,8 @@ def main(argv=None):
             import_csv(args.csv, args.out, args.classes, args.force)
         elif args.command == "info":
             show_info(args.path)
+        elif args.command == "export":
+            run_export(args)
     except (OSError, ValueError, duckdb.Error) as e:
         parser.exit(1, f"error: {e}\n")
     except KeyboardInterrupt:

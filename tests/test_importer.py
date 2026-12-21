@@ -122,12 +122,12 @@ def test_bouts_gaps_and_order(tmp_path):
     gt = table(folder, "gt")
     expected = pd.DataFrame(
         [
-            [1, T0, T0 + ms(3000), 5, 56],
-            [1, T0 + ms(3550), T0 + ms(4550), 6, 20],
-            [2, T0 + ms(10000), T0 + ms(11000), 0, 20],
-            [2, T0 + ms(11000), T0 + ms(12000), 0, 20],
+            [1, T0, T0 + ms(3000), 5, 56, T0],
+            [1, T0 + ms(3550), T0 + ms(4550), 6, 20, T0],
+            [2, T0 + ms(10000), T0 + ms(11000), 0, 20, T0 + ms(10000)],
+            [2, T0 + ms(11000), T0 + ms(12000), 0, 20, T0 + ms(11000)],
         ],
-        columns=["device", "t_start", "t_end", "label", "n_records"],
+        columns=["device", "t_start", "t_end", "label", "n_records", "fix_t"],
     )
     pd.testing.assert_frame_equal(gt, expected, check_dtype=False)
 

@@ -7,6 +7,21 @@ export async function get(path, params = {}) {
   return response.json();
 }
 
+// Send data to the server, as JSON; the answer as JSON
+export async function post(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    let detail = await response.text();
+    try { detail = JSON.parse(detail).detail; } catch { /* plain text */ }
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return response.json();
+}
+
 // Index of the first value >= v in a sorted array
 export function lowerBound(a, v) {
   let lo = 0, hi = a.length;

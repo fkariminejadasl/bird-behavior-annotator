@@ -1,7 +1,7 @@
 // The page: one bird at a time, its navigator, overview and IMU window, all at
-// the same moment. Read only for now; labeling comes in session 4.
+// the same moment, and the labeling: select records, then a label key.
 
-import { get, upperBound } from "./api.js";
+import { get, lowerBound, post, upperBound } from "./api.js";
 import * as T from "./timefmt.js";
 import { ImuPlot } from "./imu.js";
 import { Overview } from "./overview.js";
@@ -27,6 +27,9 @@ const S = {
   ovLen: saved.ovLen || DAY,
   basemap: saved.basemap || "light",
   colorBy: saved.colorBy || "best",
+  snap: saved.snap || "record",
+  annotator: localStorage.getItem("bba-annotator"),
+  sel: null, // the selection, {t0, t1} in ms
   win: null, // the IMU window from the server
   cursor: null, // ms
   ovStart: 0,
@@ -37,8 +40,8 @@ let imu, overview, nav;
 let map = null; // none when the data has no positions
 
 function saveSettings() {
-  const { len, squeeze, yFixed, tz, ovLen, basemap, colorBy } = S;
-  localStorage.setItem("bba-settings", JSON.stringify({ len, squeeze, yFixed, tz, ovLen, basemap, colorBy }));
+  const { len, squeeze, yFixed, tz, ovLen, basemap, colorBy, snap } = S;
+  localStorage.setItem("bba-settings", JSON.stringify({ len, squeeze, yFixed, tz, ovLen, basemap, colorBy, snap }));
 }
 
 function placeKey() { return `bba-place:${S.info.source}`; }
@@ -46,6 +49,11 @@ function placeKey() { return `bba-place:${S.info.source}`; }
 function savePlace() {
   if (!S.bird || !S.win || !S.win.t.length) return;
   localStorage.setItem(placeKey(), JSON.stringify({ device: S.bird.device, start: S.win.start, cursor: S.cursor }));
+}
+
+function showLabelError(e) {
+  console.error(e);
+  status(`Not saved: ${e.message || e}`, "err");
 }
 
 function showError(e) {
@@ -81,6 +89,7 @@ async function nextRequest() {
 async function loadWindow(start, cursor, follow) {
   const w = await get("/api/window", {
     device: S.bird.device, start: Math.round(start), seconds: S.len, squeeze: S.squeeze,
+    annotator: S.annotator,
   });
   if (!w.t.length && S.win && S.win.t.length && S.win.device === S.bird.device) {
     $("imu-note").textContent = "No more records that way.";
@@ -90,6 +99,7 @@ async function loadWindow(start, cursor, follow) {
   S.win = w;
   S.cursor = w.t.length ? (cursor != null && cursor >= w.start && cursor < w.end ? cursor : w.start) : null;
   imu.setData(w, S.len, S.cursor);
+  imu.setSelection(S.sel);
   if (map) {
     map.setWindow(w);
     map.setCursor(positionAt(S.cursor));
@@ -132,7 +142,7 @@ async function setOverview(a, b) {
   const range = { device: S.bird.device, start: Math.round(S.ovStart), end: Math.round(S.ovEnd) };
   const [ov, track] = await Promise.all([
     get("/api/overview", { ...range, points: 2000 }),
-    map ? get("/api/track", range) : null,
+    map ? get("/api/track", { ...range, annotator: S.annotator }) : null,
   ]);
   if (token !== ovToken) return; // a newer one is on its way
   overview.setData(ov, S.ovStart, S.ovEnd);
@@ -151,7 +161,8 @@ async function selectBird(device, place) {
   S.bird = S.info.birds.find((b) => b.device === device);
   $("bird").value = String(device);
   const start = place ? place.start : S.bird.first;
-  nav.setData(await get("/api/navigator", { device, buckets: nav.buckets() }));
+  clearSelection();
+  await loadNavigator();
   if (map) map.fitted = false; // fit the map to the new bird's track
   const len = Math.min(S.ovLen, S.bird.last + 50 - S.bird.first);
   await setOverview(start - 0.1 * len, start + 0.9 * len);
@@ -199,7 +210,7 @@ function showInfo() {
     }
     const where = positionAt(t);
     if (where) rows.push(["Position", `${where[1].toFixed(6)}, ${where[0].toFixed(6)} <span class="muted">(between fixes)</span>`]);
-    rows.push(["annotation", "&ndash; <span class='muted'>(labeling comes in session 4)</span>"]);
+    rows.push(["annotation", chip(labelAt(w.ann, t)?.label)]);
     rows.push(["GT", chip(labelAt(w.gt, t)?.label)]);
     const p = labelAt(w.pred, t);
     rows.push(["pred", p ? `${chip(p.label)} confidence ${p.confidence?.toFixed(2) ?? "?"}` : chip(null)]);
@@ -207,6 +218,152 @@ function showInfo() {
     rows.push(["", "No records here."]);
   }
   $("info").innerHTML = `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>`;
+}
+
+// ---- Labeling: select records, then a label key or button
+
+function loadNavigator() {
+  return get("/api/navigator", { device: S.bird.device, buckets: nav.buckets(), annotator: S.annotator })
+    .then((n) => nav.setData(n));
+}
+
+function status(text, kind = "") {
+  const el = $("status");
+  el.textContent = text;
+  el.className = kind;
+}
+
+function setSelection(t0, t1) {
+  if (S.snap === "second") {
+    t0 = Math.floor(t0 / 1000) * 1000;
+    t1 = Math.ceil(t1 / 1000) * 1000;
+  }
+  S.sel = { t0, t1 };
+  imu.setSelection(S.sel);
+  overview.setSelection(S.sel);
+  const w = S.win;
+  let n = 0;
+  if (w) for (const t of w.t) if (t >= t0 && t < t1) n++;
+  const inWindow = w && w.t.length && t0 >= w.start && t1 <= w.end;
+  const records = inWindow && !w.downsampled ? `, ${fmt(n)} records` : "";
+  status(`Selected ${T.clock(t0, 2)} to ${T.clock(t1, 2)} (${T.duration(t1 - t0)} of clock time${records}).`
+    + " Press a label key, or Delete to erase.");
+}
+
+function clearSelection() {
+  S.sel = null;
+  if (imu) imu.setSelection(null);
+  if (overview) overview.setSelection(null);
+}
+
+// A drag on the IMU plot, from display x a to b: the records it covers
+function selectDisplay(a, b) {
+  const w = S.win;
+  if (!w || !w.t.length) return;
+  const i0 = w.x.findIndex((x) => x + 0.05 > a); // the first record that ends after a
+  const i1 = lowerBound(w.x, b) - 1; // the last record that starts before b
+  if (i0 < 0 || i1 < i0) return;
+  setSelection(w.t[i0], w.t[i1] + 50);
+}
+
+async function selectBurst(fix) {
+  const b = await get("/api/burst_labels", { device: S.bird.device, t: fix });
+  if (b) setSelection(b.t_start, b.t_end);
+}
+
+const VERBS = { set: "labeled", erase: "erased", copy_gt: "copied from GT", copy_pred: "copied from pred" };
+
+async function edit(action, label = null) {
+  if (!S.sel) {
+    status("Select records first: drag over them in the IMU plot, or Shift+drag in the overview.", "err");
+    return;
+  }
+  const r = await post("/api/edit", {
+    annotator: S.annotator, action, device: S.bird.device,
+    start: Math.round(S.sel.t0), end: Math.round(S.sel.t1), label,
+  });
+  clearSelection();
+  const c = S.info.classes;
+  const what = action === "set" ? ` ${c.names[label]}` : "";
+  const n = action === "erase" ? r.n_before : r.n_records;
+  status(`${fmt(n)} records ${VERBS[action]}${what}. Saved.`, "ok");
+  await refreshLabels();
+}
+
+async function undo() {
+  const r = await post("/api/undo", { annotator: S.annotator });
+  if (!r) {
+    status("Nothing to undo.", "err");
+    return;
+  }
+  const where = `${T.dateTime(r.t_start)} to ${T.clock(r.t_end)}`;
+  status(`Undone: ${r.action.replace("_", " ")}, bird ${r.device}, ${where}. Saved.`, "ok");
+  if (r.device !== S.bird.device) await selectBird(r.device, { start: r.t_start });
+  else await refreshLabels();
+}
+
+// After a change: the IMU window, the navigator and the map show it
+async function refreshLabels() {
+  if (S.win && S.win.t.length) goTo(S.win.start, S.cursor, false);
+  await Promise.all([loadNavigator(), map ? setOverview(S.ovStart, S.ovEnd) : null]);
+}
+
+// ---- The annotator's name, and export
+
+function askName(current) {
+  return new Promise((resolve) => {
+    const dialog = $("name-dialog"), input = $("name-input");
+    dialog.hidden = false;
+    input.value = current || "";
+    input.focus();
+    const ok = () => {
+      const name = input.value.trim();
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) {
+        $("name-error").textContent = "Letters, digits, - and _ only, at most 40.";
+        return;
+      }
+      dialog.hidden = true;
+      $("name-ok").onclick = null;
+      input.onkeydown = null;
+      resolve(name);
+    };
+    $("name-ok").onclick = ok;
+    input.onkeydown = (e) => { if (e.key === "Enter") ok(); };
+  });
+}
+
+function showAnnotator() {
+  $("annotator").innerHTML = `Annotator: <b>${esc(S.annotator)}</b> <button id="rename">change</button>`;
+  $("rename").onclick = async () => {
+    S.annotator = await askName(S.annotator);
+    localStorage.setItem("bba-annotator", S.annotator);
+    showAnnotator();
+    status(`Now labeling as ${S.annotator}, in labels_${S.annotator}.sqlite.`, "ok");
+    await refreshLabels();
+  };
+}
+
+function openExport() {
+  $("export-dialog").hidden = false;
+  $("exp-result").textContent = "";
+}
+
+async function runExport() {
+  $("exp-result").textContent = "Writing ...";
+  try {
+    const r = await post("/api/export", {
+      annotator: S.annotator,
+      format: document.querySelector('input[name="exp-format"]:checked').value,
+      fill_gt: $("exp-fill").checked,
+      only_labeled: $("exp-only").checked,
+    });
+    const gt = r.gt_rows ? `, ${fmt(r.gt_rows)} from GT` : "";
+    $("exp-result").innerHTML = `Written: <code>${esc(r.path)}</code><br>${fmt(r.rows)} rows`
+      + ` (${r.columns} columns): ${fmt(r.annotation_rows)} with your label${gt},`
+      + ` ${fmt(r.unlabeled_rows)} without (-1).`;
+  } catch (e) {
+    $("exp-result").textContent = `Not written: ${e.message}`;
+  }
 }
 
 // ---- Keys, buttons, play
@@ -291,7 +448,7 @@ function group(id, onPick) {
 function markButtons() {
   for (const b of $("len").querySelectorAll("button")) b.classList.toggle("on", Number(b.dataset.v) === S.len);
   $("len-input").value = S.len;
-  const on = { gaps: S.squeeze ? "squeeze" : "real", yaxis: S.yFixed ? "fixed" : "auto", tz: S.tz };
+  const on = { gaps: S.squeeze ? "squeeze" : "real", yaxis: S.yFixed ? "fixed" : "auto", tz: S.tz, snap: S.snap };
   for (const [id, v] of Object.entries(on)) {
     for (const b of $(id).querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === v);
   }
@@ -333,11 +490,53 @@ function setupControls() {
     showInfo();
     if (S.win) $("imu-note").textContent = windowNote(S.win);
   });
+  const c = S.info.classes;
+  c.names.forEach((name, k) => {
+    const b = document.createElement("button");
+    b.innerHTML = `<span class="swatch" style="background:${c.colors[k]}"></span>${c.keys[k]} ${esc(name)}`;
+    b.title = `Key ${c.keys[k]}: label the selection ${name}`;
+    b.addEventListener("click", (e) => { edit("set", k).catch(showLabelError); e.currentTarget.blur(); });
+    $("label-buttons").appendChild(b);
+  });
+  const action = (id, run) => $(id).addEventListener("click", (e) => { run().catch(showLabelError); e.currentTarget.blur(); });
+  action("erase", () => edit("erase"));
+  action("copy-gt", () => edit("copy_gt"));
+  action("copy-pred", () => edit("copy_pred"));
+  action("undo", undo);
+  group("snap", (v) => {
+    S.snap = v;
+    saveSettings();
+    markButtons();
+    if (S.sel) setSelection(S.sel.t0, S.sel.t1);
+  });
+  $("export").addEventListener("click", openExport);
+  $("exp-go").addEventListener("click", runExport);
+  $("exp-close").addEventListener("click", () => { $("export-dialog").hidden = true; });
   $("play").addEventListener("click", (e) => { togglePlay(); e.target.blur(); });
   $("bird").addEventListener("change", (e) => { selectBird(Number(e.target.value)).catch(showError); e.target.blur(); });
   document.addEventListener("keydown", (e) => {
     if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    if (!$("name-dialog").hidden) return;
+    const label = c.keys.indexOf(e.key);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      undo().catch(showLabelError);
+    } else if (e.ctrlKey || e.metaKey || e.altKey) {
+      return; // leave the browser's own keys alone
+    } else if (label >= 0 && label < c.names.length) {
+      edit("set", label).catch(showLabelError);
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      edit("erase").catch(showLabelError);
+    } else if (e.key === "g" || e.key === "G") {
+      edit("copy_gt").catch(showLabelError);
+    } else if (e.key === "p" || e.key === "P") {
+      edit("copy_pred").catch(showLabelError);
+    } else if (e.key === "Escape") {
+      clearSelection();
+      $("export-dialog").hidden = true;
+      status("");
+    } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
       e.preventDefault();
       const forward = e.key === "ArrowRight";
       (e.shiftKey ? burst(forward) : half(forward)).catch(showError);
@@ -353,7 +552,7 @@ function setupControls() {
       imu.resize();
       overview.resize();
       if (map) map.resize();
-      nav.setData(await get("/api/navigator", { device: S.bird.device, buckets: nav.buckets() }));
+      await loadNavigator();
     }, 200);
   });
 }
@@ -366,7 +565,7 @@ function makeMap() {
   try {
     return new MapView($("map"), S.info.classes, {
       onJump: (t) => goTo(t, t),
-      onHover: (t) => get("/api/burst_labels", { device: S.bird.device, t }),
+      onHover: (t) => get("/api/burst_labels", { device: S.bird.device, t, annotator: S.annotator }),
       onSettings: (key, value) => { S[key] = value; saveSettings(); },
       basemap: S.basemap,
       colorBy: S.colorBy,
@@ -394,19 +593,30 @@ async function init() {
       savePlace();
     },
     onWheel,
+    onSelect: selectDisplay,
+    onBurst: (fix) => selectBurst(fix).catch(showError),
   });
   imu.setY(S.yFixed, S.info.y_range);
-  overview = new Overview({ onSeek: (t) => goTo(t), altitude: S.info.altitude });
+  overview = new Overview({ onSeek: (t) => goTo(t), onSelect: setSelection, altitude: S.info.altitude });
   nav = new Navigator($("navigator"), S.info.classes.colors, { onRange });
   map = makeMap();
   setupControls();
   markButtons();
+  if (!S.annotator && location.search.includes("selftest")) S.annotator = "selftest";
+  if (!S.annotator) {
+    S.annotator = await askName("");
+    localStorage.setItem("bba-annotator", S.annotator);
+  }
+  showAnnotator();
   const place = JSON.parse(localStorage.getItem(placeKey()) || "null");
   const known = place && S.info.birds.some((b) => b.device === place.device);
   await selectBird(known ? place.device : S.info.birds[0].device, known ? place : null);
   imu.resize(); // the layout is settled now
   // For the tests: http://127.0.0.1:8050/?selftest presses keys and checks
-  window.bba = { state: () => S, busy: () => busy || waiting != null, goTo, selectBird, imu, overview, nav, map };
+  window.bba = {
+    state: () => S, busy: () => busy || waiting != null, goTo, selectBird, imu, overview, nav, map,
+    setSelection,
+  };
   if (location.search.includes("selftest")) import("./selftest.js").then((m) => m.selftest(window.bba));
 }
 

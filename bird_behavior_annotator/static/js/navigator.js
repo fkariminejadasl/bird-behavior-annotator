@@ -1,5 +1,6 @@
 // The navigator: the whole recording of one bird. Where there are records it
-// is coloured by the GT label, else the pred label, else grey. The box is the
+// is coloured by the annotation, else the GT label, else the pred label, else
+// grey. The box is the
 // time shown in the overview: drag it, or its edges; click elsewhere to move
 // it there.
 
@@ -61,7 +62,7 @@ export class Navigator {
     const bw = W / n.n.length;
     for (let i = 0; i < n.n.length; i++) {
       if (!n.n[i]) continue;
-      const label = n.gt[i] ?? n.pred[i];
+      const label = (n.ann && n.ann[i]) ?? n.gt[i] ?? n.pred[i];
       ctx.fillStyle = label != null ? this.colors[label] || "#000" : "#aaa";
       ctx.fillRect(i * bw, 0, Math.max(bw, 1), BAR_H);
     }

@@ -19,7 +19,13 @@ import duckdb
 import numpy as np
 
 from bird_behavior_annotator.classes import CLASS_SETS
-from bird_behavior_annotator.importer import DATA_FILES, GAP_MS, sql_str
+from bird_behavior_annotator.importer import (
+    DATA_FILES,
+    FORMAT,
+    GAP_MS,
+    MEMORY_LIMIT,
+    sql_str,
+)
 
 VALID_POSITION = "lat IS NOT NULL AND lon IS NOT NULL AND NOT (lat = 0 AND lon = 0)"
 MAX_POINTS = 20_000  # more records in a window: min and max per bucket instead
@@ -28,6 +34,9 @@ FIRST_SPAN_MS = 60_000  # clock time read first to fill a window; grows x8
 INTERP_MS = 30 * 60_000  # fixes further apart: no position in between
 NEAR_MS = 60_000  # else a record takes the position of a fix this near
 LABEL_SETS = ["gt", "pred"]
+# The annotation, registered from labels.Labels.frame() as ann_ms (times in ms)
+ANN = """(SELECT device, epoch_ms(t_start) AS t_start, epoch_ms(t_end) AS t_end,
+    label, n_records FROM ann_ms)"""
 
 
 def to_ms(dt) -> int:
@@ -58,8 +67,16 @@ class Dataset:
                 " import a CSV first"
             )
         self.meta = json.loads(meta_file.read_text())
+        if self.meta.get("format", 1) < FORMAT:
+            raise ValueError(
+                f"{self.folder} was made by an older version of the app: import the"
+                " CSV again, with --force (label files are kept)"
+            )
         self.classes = CLASS_SETS[self.meta["classes"]]
         self.con = duckdb.connect()
+        # Large queries (export) may spill to disk instead of using all memory
+        self.con.execute(f"SET temp_directory = {sql_str(self.folder / '.tmp')}")
+        self.con.execute(f"SET memory_limit = {sql_str(MEMORY_LIMIT)}")
         for name in DATA_FILES:
             path = sql_str(self.folder / f"{name}.parquet")
             self.con.execute(f"CREATE VIEW {name} AS SELECT * FROM {path}")
@@ -72,9 +89,48 @@ class Dataset:
             ).fetchall()
         }
 
-    def _query(self, sql: str, params=None):
+    def _query(self, sql: str, params=None, ann=None):
         # A cursor per query: the server asks from several threads
-        return self.con.cursor().execute(sql, params or [])
+        cursor = self.con.cursor()
+        if ann is not None:
+            cursor.register("ann_ms", ann)
+        return cursor.execute(sql, params or [])
+
+    @staticmethod
+    def _sets(ann) -> dict:
+        """The label sets to show, and where each comes from."""
+        sets = {name: name for name in LABEL_SETS}
+        if ann is not None:
+            sets["ann"] = ANN
+        return sets
+
+    def count_records(self, device: int, start: int, end: int) -> int:
+        (n,) = self._query(
+            "SELECT count(*) FROM records"
+            " WHERE device = ? AND t >= epoch_ms(?) AND t < epoch_ms(?)",
+            [device, math.floor(start), math.ceil(end)],
+        ).fetchone()
+        return n
+
+    def record_runs(self, device: int, start: int, end: int) -> list[tuple]:
+        """The records of one bird from start to end, cut where a fix starts or
+        at a gap over 0.5 s: (first record, last record + 50 ms, records)."""
+        rows = self._query(
+            f"""
+            SELECT min(t), max(t) + 50, count(*) FROM (
+                SELECT t, sum(new) OVER (ORDER BY t ROWS UNBOUNDED PRECEDING) AS run
+                FROM (
+                    SELECT epoch_ms(t) AS t, CASE
+                        WHEN epoch_ms(t) - lag(epoch_ms(t)) OVER w <= {GAP_MS}
+                            AND fix_t = lag(fix_t) OVER w THEN 0
+                        ELSE 1 END AS new
+                    FROM records
+                    WHERE device = ? AND t >= epoch_ms(?) AND t < epoch_ms(?)
+                    WINDOW w AS (ORDER BY t)))
+            GROUP BY run ORDER BY 1""",
+            [device, math.floor(start), math.ceil(end)],
+        ).fetchall()
+        return [tuple(int(v) for v in r) for r in rows]
 
     def _rows(self, sql: str, params=None) -> list[dict]:
         cursor = self._query(sql, params)
@@ -232,27 +288,31 @@ class Dataset:
             lat[near], lon[near] = flat[k][near], flon[k][near]
         return lat, lon
 
-    def track(self, device: int, start: int, end: int) -> dict:
+    def track(self, device: int, start: int, end: int, ann=None) -> dict:
         """The fixes with a position from start to end, each with the most
-        common GT and pred label of its burst, and whether it has more labels."""
+        common GT and pred label of its burst, and whether it has more labels.
+        With ann (the annotation, as Labels.frame()), its label too."""
         params = [device, start, end]
         joins, cols = "", ""
-        for name in LABEL_SETS:
-            # Each run of labels belongs to the burst it starts in
+        for name, source in self._sets(ann).items():
+            runs = f"""(SELECT * FROM {source} WHERE device = ?
+                    AND t_start >= epoch_ms(?)
+                    AND t_start < epoch_ms(?) + INTERVAL 1 HOUR) r"""
+            if name in LABEL_SETS:  # GT and pred runs know their fix
+                runs = f"(SELECT r.fix_t, r.label, r.n_records FROM {runs})"
+                params += [device, start, end]
+            else:  # the annotation: the burst it starts in
+                runs = f"""(SELECT b.fix_t, r.label, r.n_records FROM {runs}
+                    ASOF JOIN (SELECT * FROM bursts WHERE device = ?) b
+                        ON r.t_start >= b.t_start)"""
+                params += [device, start, end, device]
             joins += f"""
             LEFT JOIN (
                 SELECT fix_t, arg_max(label, n) AS label, count(*) > 1 AS mixed
-                FROM (
-                    SELECT b.fix_t, r.label, sum(r.n_records) AS n
-                    FROM (SELECT * FROM {name} WHERE device = ?
-                          AND t_start >= epoch_ms(?)
-                          AND t_start < epoch_ms(?) + INTERVAL 1 HOUR) r
-                    ASOF JOIN (SELECT * FROM bursts WHERE device = ?) b
-                        ON r.t_start >= b.t_start
-                    GROUP BY b.fix_t, r.label)
+                FROM (SELECT fix_t, label, sum(n_records) AS n FROM {runs}
+                      GROUP BY fix_t, label)
                 GROUP BY fix_t) {name} ON {name}.fix_t = f.t"""
             cols += f", {name}.label AS {name}, {name}.mixed AS {name}_mixed"
-            params += [device, start, end, device]
         data = self._query(
             f"""
             SELECT epoch_ms(f.t) AS t, f.lat, f.lon{cols}
@@ -261,6 +321,7 @@ class Dataset:
             {joins}
             ORDER BY f.t""",
             params,
+            ann,
         ).fetchnumpy()
         return {k: _list(v) for k, v in data.items()}
 
@@ -282,9 +343,9 @@ class Dataset:
             burst[name] = self._rows(
                 f"""
                 SELECT label, n_records{extra} FROM {name}
-                WHERE device = ? AND t_start >= epoch_ms(?) AND t_start < epoch_ms(?)
+                WHERE device = ? AND fix_t = epoch_ms(?)
                 ORDER BY t_start""",
-                [device, burst["t_start"], burst["t_end"]],
+                [device, fix_ms],
             )
         return burst
 
@@ -363,14 +424,16 @@ class Dataset:
         out["bucket_ms"] = width
         return out
 
-    def navigator(self, device: int, buckets: int = 1000) -> dict:
+    def navigator(self, device: int, buckets: int = 1000, ann=None) -> dict:
         """The whole recording of a bird in buckets of time: records per
-        bucket, and its most common GT and pred label."""
+        bucket, and its most common GT and pred label (and annotation label,
+        with ann)."""
         first, end = self.ranges.get(device, (0, 1))
         buckets = max(1, min(int(buckets), 5000))
         width = max(1, -(-(end - first) // buckets))
         n = np.zeros(buckets, dtype=np.int64)
-        labels = {"gt": [None] * buckets, "pred": [None] * buckets}
+        sets = self._sets(ann)
+        labels = {name: [None] * buckets for name in sets}
         bucket = f"least((epoch_ms(t) - {first}) // {width}, {buckets - 1})"
         rows = self._query(
             f"SELECT {bucket} AS b, sum(n_records) FROM seconds"
@@ -379,15 +442,16 @@ class Dataset:
         ).fetchall()
         for b, count in rows:
             n[b] = count
-        for name in labels:
+        for name, source in sets.items():
             b_start = bucket.replace("epoch_ms(t)", "epoch_ms(t_start)")
             rows = self._query(
                 f"""
                 SELECT b, arg_max(label, n) FROM (
                     SELECT {b_start} AS b, label, sum(n_records) AS n
-                    FROM {name} WHERE device = ? GROUP BY b, label)
+                    FROM {source} WHERE device = ? GROUP BY b, label)
                 GROUP BY b""",
                 [device],
+                ann,
             ).fetchall()
             for b, label in rows:
                 labels[name][b] = label

@@ -40,7 +40,8 @@ def test_selftest_in_chrome(tmp_path):
     lines = [line for line in out.stderr.splitlines() if "SELFTEST" in line]
     assert any("SELFTEST DONE 0 failed" in line for line in lines), "\n".join(lines)
     # The example has positions, so the map ran its checks too
-    assert any("SELFTEST ok map: click a fix" in line for line in lines), "\n".join(
-        lines
-    )
+    report = "\n".join(lines)
+    assert any("SELFTEST ok map: click a fix" in line for line in lines), report
+    # and the labeling checks
+    assert any("SELFTEST ok key 1 labels" in line for line in lines), report
     assert not [line for line in out.stderr.splitlines() if "Uncaught" in line]

@@ -2,6 +2,7 @@
 server; and the command that runs the app."""
 
 import json
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -195,3 +196,65 @@ def test_track_and_burst_labels(with_positions):
     assert b["gt"] == []
     assert ds.burst_labels(1, T0 + 1) is None
     assert ds.info()["positions"]
+
+
+def post(url, body):
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_labeling_through_the_server(tmp_path):
+    folder = tmp_path / "ds"
+    import_csv(GULL_EXAMPLE, folder, log=quiet)
+    with running_app(folder) as url:
+        info = json.loads(get(url + "/api/info")[1])
+        start = info["birds"][0]["first"]
+        edit = {"annotator": "me", "device": 6004, "start": start, "end": start + 500}
+        code, r = post(url + "/api/edit", {**edit, "action": "set", "label": 2})
+        assert code == 200 and r["n_records"] == 10
+        w = json.loads(
+            get(f"{url}/api/window?device=6004&start={start}&annotator=me")[1]
+        )
+        assert w["ann"] == [
+            {"t_start": start, "t_end": start + 500, "label": 2, "n_records": 10}
+        ]
+        assert (
+            json.loads(get(f"{url}/api/window?device=6004&start={start}")[1])["ann"]
+            == []
+        )
+        tr = json.loads(
+            get(
+                f"{url}/api/track?device=6004&start={start}&end={start + 600000}"
+                "&annotator=me"
+            )[1]
+        )
+        assert tr["ann"][0] == 2
+        b = json.loads(
+            get(f"{url}/api/burst_labels?device=6004&t={start}&annotator=me")[1]
+        )
+        assert b["ann"][0]["label"] == 2
+        code, r = post(url + "/api/export", {"annotator": "me", "only_labeled": True})
+        assert code == 200 and r["rows"] == 10
+        assert (folder / "export_me_starts.csv").exists()
+        code, r = post(url + "/api/undo", {"annotator": "me"})
+        assert code == 200 and r["action"] == "set"
+        code, r = post(url + "/api/undo", {"annotator": "me"})
+        assert code == 200 and r is None
+        h = json.loads(get(url + "/api/history?annotator=me")[1])
+        assert [x["action"] for x in h] == ["undo", "set"]
+        # Wrong input: an answer saying why, nothing saved
+        code, r = post(url + "/api/edit", {**edit, "action": "set", "label": 99})
+        assert code == 400 and "class" in r["detail"]
+        code, r = post(
+            url + "/api/edit", {**edit, "annotator": "a b", "action": "erase"}
+        )
+        assert code == 400 and "letters" in r["detail"]
+    assert (folder / "labels_me.sqlite").exists()
