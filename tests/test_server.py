@@ -2,17 +2,24 @@
 server; and the command that runs the app."""
 
 import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
 import urllib.error
 import urllib.request
 
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import GULL_EXAMPLE, running_app, write_csv
+from conftest import GULL_EXAMPLE, free_port, running_app, write_csv
 
 from bird_behavior_annotator import __main__ as cli
 from bird_behavior_annotator.dataset import MAX_POINTS, Dataset
 from bird_behavior_annotator.importer import import_csv
+from bird_behavior_annotator.server import port_free
 
 T0 = int(pd.Timestamp("2020-01-01").value // 10**6)  # ms
 
@@ -143,6 +150,76 @@ def test_run_app_imports_once(tmp_path, monkeypatch):
     assert served[-1] == (folder, 8050, True)
     cli.main([str(csv)])  # imported already: not again
     assert (folder / "dataset.json").stat().st_mtime == stamp
+
+
+POSIX = pytest.mark.skipif(os.name == "nt", reason="Linux and macOS behaviour")
+
+
+@POSIX
+def test_port_free_after_a_stop():
+    port = free_port()
+    with socket.socket() as server:
+        # as the app's server (asyncio) does
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", port))
+        server.listen()
+        assert not port_free(port)  # another app listens
+        client = socket.create_connection(("127.0.0.1", port))
+        conn, _ = server.accept()
+        conn.close()  # the app closes first, as at Ctrl+C
+        client.close()
+    time.sleep(0.2)
+    # Its closed connection waits up to a minute (TIME_WAIT): the port is free
+    assert port_free(port)
+
+
+def start_app(folder, port):
+    """The app as a person starts it, in a process of its own."""
+    cmd = [sys.executable, "-m", "bird_behavior_annotator", str(folder)]
+    app = subprocess.Popen(
+        cmd + ["--no-browser", "--port", str(port)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+    )
+    for _ in range(100):
+        try:
+            get(f"http://127.0.0.1:{port}/api/info")
+            return app
+        except OSError:
+            time.sleep(0.2)
+    app.kill()
+    raise AssertionError(app.communicate()[0])
+
+
+@POSIX
+def test_ctrl_c_stops_with_a_video_open(tmp_path):
+    """A browser showing a video keeps its download open. Ctrl+C still stops
+    the app within seconds, without an error, and the port can be used again
+    at once."""
+    folder = tmp_path / "ds"
+    import_csv(GULL_EXAMPLE, folder, log=quiet)
+    (folder / "v.mp4").write_bytes(bytes(50_000_000))
+    (folder / "videos.csv").write_text(
+        "bird,file,start,offset\n6004,v.mp4,2013-05-28 10:02:50,0\n"
+    )
+    port = free_port()
+    app = start_app(folder, port)
+    # The download starts, then the reader stops reading, as a browser does
+    video = socket.create_connection(("127.0.0.1", port))
+    video.sendall(b"GET /video/0 HTTP/1.1\r\nHost: app\r\n\r\n")
+    assert b"200 OK" in video.recv(1000)
+    time.sleep(0.5)
+    start = time.monotonic()
+    app.send_signal(signal.SIGINT)
+    out = app.communicate(timeout=15)[0]
+    assert time.monotonic() - start < 5, out
+    assert "The app stopped." in out and "Traceback" not in out and "ERROR" not in out
+    video.close()
+    app = start_app(folder, port)  # the same port, at once
+    app.send_signal(signal.SIGINT)
+    assert "The app stopped." in app.communicate(timeout=15)[0]
 
 
 @pytest.fixture(scope="module")

@@ -23,7 +23,9 @@ python -m bird_behavior_annotator data.csv
 
 The first time, this converts the CSV into a dataset folder (see below); then
 it opens the app in the browser, at `http://127.0.0.1:8050`. Ctrl+C in the
-terminal stops it. A dataset folder works too, in place of the CSV.
+terminal stops it within a second or two ("The app stopped."), also while a
+video is open; the same port can be used again at once. A dataset folder
+works too, in place of the CSV.
 
 - `--port 8060`: another address, to run two apps side by side.
 - `--no-browser`: do not open the browser.

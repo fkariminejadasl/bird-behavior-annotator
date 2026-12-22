@@ -184,6 +184,18 @@ Imports (24 cores; DuckDB capped at 2 GB):
   - 56 tests (new: Ornitela raw and calibrated, late seconds, scales, GT by
     time and by x, y, z, several files, the command line, the three geese).
 
+- Stopping the app (2026-12-22, reported by the user: Ctrl+C did nothing,
+  or the next start said the port was in use):
+  - A browser showing a video keeps its download open; uvicorn waited for it
+    without end, and with Python 3.12 or newer a second Ctrl+C hung too. Now
+    it waits at most 1 s (`STOP_WAIT_S`), hides the error of the cut
+    download, and prints "The app stopped."
+  - The port check refused a port for up to a minute after a stop, while the
+    closed connections waited (TIME_WAIT). It now reuses the port as
+    uvicorn does (`SO_REUSEADDR`; not on Windows).
+  - 58 tests (new: the port after a stop; Ctrl+C with a video download open,
+    then a start on the same port). Both fail on the old code.
+
 ## Next
 
 - Session 7, colleagues: INSTALL.md (Windows, macOS, Linux), a read-only lane
@@ -220,6 +232,11 @@ Imports (24 cores; DuckDB capped at 2 GB):
   are to be tried by the user and colleagues.
 - Goose file: 6,199 GT bouts, most of 20-80 records; that is what the file
   holds (gaps over 0.5 s between them).
+- Stopping was checked on Linux only; on Windows, Ctrl+C and ports behave
+  differently, to try with colleagues.
+- The self-test is made for headless Chrome's fast clock. Run at real speed,
+  one check failed once: after a click the cursor was 282 ms from the
+  clicked moment. Not looked into.
 - Ornitela: the fix tolerance (5 s) and the late-second rule were set on the
   three goose tags; other tags may need other values. Calibrated exports were
   tried on one small file (bird-behavior-map's example).

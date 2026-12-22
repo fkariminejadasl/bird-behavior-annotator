@@ -4,7 +4,9 @@ It runs on this computer only (127.0.0.1); the browser asks it for the part of
 the data on screen.
 """
 
+import logging
 import mimetypes
+import os
 import socket
 import threading
 import webbrowser
@@ -203,8 +205,18 @@ def create_app(folder: Path) -> FastAPI:
     return app
 
 
+# At Ctrl+C, the seconds a video still being sent to the browser may take
+STOP_WAIT_S = 1
+
+
 def port_free(port: int) -> bool:
+    """True if the app can listen on the port. Closed connections of an app
+    stopped just before (TIME_WAIT, up to a minute) do not count: the server
+    reuses the port as the operating system allows (SO_REUSEADDR, as uvicorn;
+    on Windows that option means something else and is left out)."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if os.name != "nt":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", port))
         except OSError:
@@ -226,4 +238,20 @@ def serve(folder: Path, port: int = 8050, open_browser: bool = True) -> None:
     )
     if open_browser:
         threading.Timer(1.0, webbrowser.open, [url]).start()
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    # A browser showing a video keeps its download open: without a time limit
+    # Ctrl+C would wait for it, and a second Ctrl+C hang
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        timeout_graceful_shutdown=STOP_WAIT_S,
+    )
+    server = uvicorn.Server(config)
+    # Stopping cuts that download; uvicorn logs it as an error: not shown
+    logging.getLogger("uvicorn.error").addFilter(lambda record: not server.should_exit)
+    try:
+        server.run()
+    except KeyboardInterrupt:  # uvicorn passes the Ctrl+C on once stopped
+        pass
+    print("The app stopped.", flush=True)
