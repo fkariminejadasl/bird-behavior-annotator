@@ -1,10 +1,13 @@
-// The map: the bird's track over the overview time, each fix coloured by the
-// most common label of its burst (a dark ring: more than one label), the path
-// of the IMU window record by record, and the cursor. Hover a fix to see the
-// labels of its burst; click it to go there.
+// The map: the bird's track, each fix coloured by the most common label of
+// its burst (a dark ring: more than one label), the path of the IMU window
+// record by record, and the cursor. The trail before the cursor in full
+// colour, the overview's track after it faded. Hover a fix to see the labels
+// of its burst; click it to go there.
 //
 // All birds: each bird where it was at the cursor time, coloured by the label
-// of its last fix, with its trail; click a bird to make it the focus bird.
+// of its last fix, with its trail; a bird with no fix within 30 min, but one
+// in its trail: a white dot with a grey ring at its last fix (last seen).
+// Click a bird to make it the focus bird.
 
 import * as maplibregl from "../vendor/maplibre/maplibre-gl.mjs";
 import * as T from "./timefmt.js";
@@ -45,6 +48,7 @@ const TRAILS = [
 const TRAIL_DEFAULT = { one: "overview", all: "1h" };
 const NEAR_MS = 30 * 60e3; // a bird's label now: its last fix, if at most this before
 const UNLABELED = "#9e9e9e";
+const FADED = 0.3; // opacity of the track after the cursor
 const TRACK_GAP_MS = 30 * 60e3; // the track line breaks between fixes further apart
 const GAP_MS = 500; // the window path breaks at gaps between bursts
 
@@ -96,7 +100,11 @@ export class MapView {
     const one = { visibility: this.mode === "one" ? "visible" : "none" };
     const all = { visibility: this.mode === "all" ? "visible" : "none" };
     style.layers.push(
-      { id: "line", type: "line", source: "line", layout: one, paint: { "line-color": "#555", "line-width": 1.2, "line-opacity": 0.6 } },
+      // after the cursor: faded (past false)
+      {
+        id: "line", type: "line", source: "line", layout: one,
+        paint: { "line-color": "#555", "line-width": 1.2, "line-opacity": ["case", ["get", "past"], 0.6, 0.2] },
+      },
       {
         id: "fixes", type: "circle", source: "fixes", layout: one,
         paint: {
@@ -104,6 +112,8 @@ export class MapView {
           "circle-color": ["get", "color"],
           "circle-stroke-color": ["case", ["get", "mixed"], "#111", "#fff"],
           "circle-stroke-width": ["case", ["get", "mixed"], 2, 0.7],
+          "circle-opacity": ["case", ["get", "past"], 1, FADED],
+          "circle-stroke-opacity": ["case", ["get", "past"], 1, FADED],
         },
       },
       { id: "pop-line", type: "line", source: "pop-line", layout: all, paint: { "line-color": "#555", "line-width": 1, "line-opacity": 0.5 } },
@@ -128,11 +138,12 @@ export class MapView {
       },
       {
         id: "pop-now", type: "circle", source: "pop-now", layout: all,
+        // last seen (seen >= 0): white, with a grey ring
         paint: {
           "circle-radius": ["case", ["get", "focus"], 9, 6.5],
-          "circle-color": ["get", "color"],
-          "circle-stroke-color": ["case", ["get", "focus"], "#000", "#fff"],
-          "circle-stroke-width": ["case", ["get", "focus"], 3, 1.5],
+          "circle-color": ["case", [">=", ["get", "seen"], 0], "#fff", ["get", "color"]],
+          "circle-stroke-color": ["case", ["get", "focus"], "#000", [">=", ["get", "seen"], 0], "#777", "#fff"],
+          "circle-stroke-width": ["case", ["get", "focus"], 3, [">=", ["get", "seen"], 0], 2.5, 1.5],
         },
       },
       {
@@ -281,19 +292,31 @@ export class MapView {
     // A bird now: which one, its label; click: the focus bird
     map.on("mousemove", "pop-now", (e) => {
       const f = e.features[0];
-      const { device, label } = f.properties;
+      const { device, label, seen } = f.properties;
       const key = `now ${device}`;
       if (key === this.hoverKey) return;
       this.hoverKey = key;
       const c = this.classes;
       const name = label >= 0 ? `${label} ${esc(c.names[label] ?? "")}` : "no label";
-      const what = device === this.focus ? "the focus bird" : "click: make it the focus bird";
+      let what = device === this.focus ? "the focus bird" : "click: make it the focus bird";
+      let head = `<b>bird ${device}</b>: ${name}`;
+      if (seen >= 0) {
+        head = `<b>bird ${device}</b>: last seen ${T.dateTime(seen)} ${T.zoneName()}`;
+        what = `no fix within 30 min of the cursor; this was ${T.duration(this.pop.t - seen)} before.
+          Click: ${device === this.focus ? "go to that fix" : "make it the focus bird, at that fix"}`;
+      }
       this.popup.setLngLat(f.geometry.coordinates.slice())
-        .setHTML(`<div class="pop"><b>bird ${device}</b>: ${name}<div class="muted">${what}</div></div>`).addTo(map);
+        .setHTML(`<div class="pop">${head}<div class="muted">${what}</div></div>`).addTo(map);
     });
     map.on("click", "pop-now", (e) => {
-      const { device } = e.features[0].properties;
-      if (device !== this.focus && this.pop) this.onPickBird(device, this.pop.t);
+      const { device, seen } = e.features[0].properties;
+      if (!this.pop) return;
+      if (seen >= 0) { // last seen: go to that fix
+        if (device === this.focus) this.onJump(seen);
+        else this.onPickBird(device, seen);
+      } else if (device !== this.focus) {
+        this.onPickBird(device, this.pop.t);
+      }
     });
   }
 
@@ -344,34 +367,56 @@ export class MapView {
     return [label == null ? UNLABELED : this.classes.colors[label] || "#000", !!mixed, label];
   }
 
-  // The focus bird's track, within the trail before the cursor
+  // The focus bird's track: the trail before the cursor (fixes lo..hi), and
+  // the overview's track after the cursor, faded (hi..end; none without trail)
   paintTrack() {
     const tr = this.track;
     if (!tr) return;
     const ms = this.trailMs("one");
-    let lo = 0, hi = tr.t.length;
-    if (ms != null && this.time != null) {
-      lo = lowerBound(tr.t, this.time - ms);
+    const n = tr.t.length;
+    let lo = lowerBound(tr.t, this.trackFrom), hi = n;
+    if (this.time != null) {
+      if (ms != null) lo = lowerBound(tr.t, this.time - ms);
       hi = upperBound(tr.t, this.time);
     }
-    const key = `${lo} ${hi}`;
+    const end = ms === 0 ? hi : n;
+    const key = `${lo} ${hi} ${end}`;
     if (key === this.painted) return; // the same fixes as on the map
     this.painted = key;
-    const lines = [];
-    let line = [];
-    const fixes = [];
-    for (let i = lo; i < hi; i++) {
-      if (i > lo && tr.t[i] - tr.t[i - 1] > TRACK_GAP_MS) {
-        if (line.length > 1) lines.push(line);
-        line = [];
+    // Lines broken at long gaps; the step from the last past fix to the next
+    // one belongs to the faded part
+    const lines = (a, b) => {
+      const out = [];
+      let line = [];
+      for (let i = a; i < b; i++) {
+        if (i > a && tr.t[i] - tr.t[i - 1] > TRACK_GAP_MS) {
+          if (line.length > 1) out.push(line);
+          line = [];
+        }
+        line.push([tr.lon[i], tr.lat[i]]);
       }
-      line.push([tr.lon[i], tr.lat[i]]);
+      if (line.length > 1) out.push(line);
+      return out;
+    };
+    const fixes = [];
+    for (let i = hi; i < end; i++) { // faded first, so the trail is drawn on top
       const [color, mixed] = this.color(tr, i);
-      fixes.push(point([tr.lon[i], tr.lat[i]], { t: tr.t[i], color, mixed }));
+      fixes.push(point([tr.lon[i], tr.lat[i]], { t: tr.t[i], color, mixed, past: false }));
     }
-    if (line.length > 1) lines.push(line);
-    this.set("line", collection([{ type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: lines } }]));
+    for (let i = lo; i < hi; i++) {
+      const [color, mixed] = this.color(tr, i);
+      fixes.push(point([tr.lon[i], tr.lat[i]], { t: tr.t[i], color, mixed, past: true }));
+    }
+    const multi = (coordinates, past) => ({ type: "Feature", properties: { past }, geometry: { type: "MultiLineString", coordinates } });
+    const after = end > hi ? lines(Math.max(lo, hi - 1), end) : [];
+    this.set("line", collection([multi(after, false), multi(lines(lo, hi), true)]));
     this.set("fixes", collection(fixes));
+  }
+
+  // The number of fixes drawn in full colour (past) or faded, for the self-test
+  countTrack(past) {
+    const f = this.data.fixes;
+    return f ? f.features.filter((x) => x.properties.past === past).length : 0;
   }
 
   // Repaint after a colour change
@@ -423,11 +468,13 @@ export class MapView {
         fixes.push(point([f.lon[i], f.lat[i]], { t: f.t[i], device: b.device, color, mixed }));
         line.push([f.lon[i], f.lat[i]]);
       }
-      line.push([b.lon, b.lat]);
+      if (b.seen == null) line.push([b.lon, b.lat]); // to where it is now
       if (line.length > 1) lines.push(line);
       const recent = n > 0 && pop.t - f.t[n - 1] <= NEAR_MS;
       const [color, , label] = recent ? this.color(f, n - 1) : [UNLABELED, false, null];
-      now.push(point([b.lon, b.lat], { device: b.device, color, label: label ?? -1, focus: b.device === this.focus }));
+      now.push(point([b.lon, b.lat], {
+        device: b.device, color, label: label ?? -1, focus: b.device === this.focus, seen: b.seen ?? -1,
+      }));
     }
     now.sort((a, b) => a.properties.focus - b.properties.focus); // the focus bird on top
     this.set("pop-line", collection([{ type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: lines } }]));

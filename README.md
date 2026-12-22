@@ -36,7 +36,7 @@ explains it.
 
 | part | what it does |
 |---|---|
-| map (left) | the bird's track in the overview time. Each fix is coloured by the most common label of its burst; a dark ring: more labels; grey: none. Hover a fix: its labels as coloured blocks. Click it: the IMU window goes there. The thick line is where the bird was during the IMU window, the orange dot the cursor |
+| map (left) | where the bird was: its GPS fixes, each coloured by the most common label of its burst. The thick line is the IMU window, the orange dot the cursor. All birds: every bird at the cursor time. See [The map](#the-map) |
 | info panel (right) | the moment at the cursor: time, fix, position, your label, GT and pred labels |
 | whole recording | the bird's whole recording, coloured by your label, else GT, else pred; grey: no label; light: no records. The blue box is the time of the overview (1 day at first). Click: the box and the IMU window go there, the IMU plot centred on the click. Drag the box, or its edges; the mouse wheel over it makes it longer or shorter |
 | overview | in the box's time: GPS speed, altitude (if the CSV has it) and movement: how much the acceleration changes within each second (the spread of x, y, z, in g), near 0 at rest, high when flapping or walking. The orange box is the IMU window. Click or drag: the IMU plot centred there |
@@ -55,13 +55,60 @@ explains it.
 | Light, OSM, Satellite, NL aerial (on the map) | the background map. NL aerial: 8 cm aerial photos, Netherlands only |
 | Colour (on the map) | colour the fixes by best (your label, else GT, else pred), annotation, GT or pred |
 | Fit (on the map) | show the whole track; with all birds, all of them |
-| one bird / all birds (on the map) | all birds: each bird where it was at the cursor time, coloured by the label of its last fix (if at most 30 min before); the focus bird has a black ring. Click a bird: it becomes the focus bird |
-| Trail (on the map) | how much of each track to show, up to the cursor: none, 1 h, 6 h, 1 day (also before the overview's start), or the whole overview (also after the cursor). At first: the whole overview for one bird, 1 h for all birds |
+| one bird / all birds (on the map) | the focus bird's track, or every bird at the cursor time (see [The map](#the-map)) |
+| Trail (on the map) | how much of each track to show in full colour, up to the cursor: none, 1 h, 6 h, 1 day, or from the overview's start. At first: overview for one bird, 1 h for all birds |
 | 1x, x60, x600, x3600 (next to Play) | play speed. 1x: the IMU data at clock speed. Faster: clock time, 60 to 3600 times faster; with all birds, the whole group moves on the map, and the IMU window follows |
 
 The background maps need internet; without it the track still shows. A data
 set without positions (as `brent_goose_starts.csv`) has no map; the goose tag
 files have positions (see Import Ornitela tag files).
+
+### The map
+
+**One bird** (the focus bird, chosen at the top of the page):
+
+| you see | what it is |
+|---|---|
+| dots | GPS fixes, coloured by the most common label of their burst (Colour: yours, else GT, else pred). Dark ring: the burst has more labels. Grey: no label |
+| dots in full colour, with a line | the trail: the fixes from 1 h, 6 h or 1 day before the cursor, or from the overview's start, up to the cursor. A 1-day trail reaches before the overview's start if needed |
+| faded dots | the track after the cursor, to the overview's end. With Trail none: no track at all |
+| thick coloured line | where the bird was during the IMU window, record by record, coloured by label |
+| orange dot | the cursor |
+
+- Hover a dot: the labels of its burst as coloured blocks. Click a dot,
+  also a faded one: the cursor and the IMU window go to that fix; the trail
+  then ends there and the rest of the track turns faded.
+- Fit: the whole overview's track.
+
+**Where a record was.** A GPS fix is taken once per burst, but the bird
+moves. Each record gets a position from the fixes around it:
+
+| case | position |
+|---|---|
+| fix before and fix after at most 30 min apart | on the straight line between them, by time |
+| else, a fix at most 60 s away | that fix's position |
+| else | none: the thick line breaks there |
+
+The cursor between bursts uses the same line, or a fix up to 30 min away.
+The info panel shows the position at the cursor. Fixes at latitude 0,
+longitude 0 are left out.
+
+**All birds** (every bird at the cursor time):
+
+| you see | what it is |
+|---|---|
+| large dot | a bird with a GPS fix within 30 min of the cursor, where it was at that moment (on the line between its fixes, or at its nearest fix). Coloured by the label of its last fix if that is at most 30 min old, else grey |
+| black ring | the focus bird |
+| white dot with a grey ring | last seen: no fix within 30 min of the cursor, but one in its trail. It sits at its last fix; hover it to see when |
+| small dots and lines | each bird's trail: its fixes from the trail's start up to the cursor |
+
+- A bird with no fix within 30 min and none in its trail is not shown; with
+  Trail none, only birds with a fix within 30 min are shown.
+- Click a large dot: that bird becomes the focus bird, at the same time.
+  Click a last-seen dot: that bird at its last fix. Click a small dot: that
+  fix.
+- Play at x60 to x3600 moves the whole group in clock time.
+- Fit: all birds shown.
 
 The browser remembers these settings, and where you were in each dataset.
 

@@ -4,12 +4,17 @@
 const HELP = {
   map: `<b>Map</b>: where the bird was.
     <ul>
-    <li><b>One bird</b>: its track in the overview time. Each dot is a GPS fix, coloured by the
-      most common label of its burst; a dark ring: the burst has more labels; grey: no label.
+    <li><b>One bird</b>: each dot is a GPS fix, coloured by the most common label of its burst;
+      a dark ring: the burst has more labels; grey: no label. In full colour: the <b>trail</b>,
+      the fixes before the cursor (1 h, 6 h, 1 day, or from the overview's start). Faded: the
+      track after the cursor, to the overview's end (none with Trail none).
       The thick line: where the bird was during the IMU window. The orange dot: the cursor.</li>
-    <li><b>All birds</b>: every bird where it was at the cursor time, coloured by the label of its
-      last fix; the focus bird has a black ring. <b>Trail</b>: how much of each track to show,
-      up to the cursor.</li>
+    <li>Records between fixes: on the straight line between the fix before and after, if at
+      most 30 min apart; else at a fix at most 60 s away; else no position.</li>
+    <li><b>All birds</b>: every bird with a fix within 30 min of the cursor, where it was then,
+      coloured by the label of its last fix (grey if older than 30 min); the focus bird has a
+      black ring. A white dot with a grey ring: <b>last seen</b>, no fix within 30 min but one
+      in its trail; it sits at its last fix. Other birds are not shown.</li>
     <li>Hover a dot: the labels of its burst, as coloured blocks. Click a dot: the IMU window goes
       there; a dot of another bird: that bird becomes the focus bird.</li>
     <li><b>Colour</b>: by your label, GT or pred; best: yours, else GT, else pred.</li>

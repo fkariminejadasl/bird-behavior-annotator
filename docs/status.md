@@ -203,6 +203,21 @@ Imports (24 cores; DuckDB capped at 2 GB):
   also fetches the trail's length before the overview, and again when the
   trail changes. Self-test check: 327 fixes drawn of 327 in the day (before:
   29); Simon's and the geese's data.
+  - Then, asked by the user: one bird, the overview's track after the
+    cursor is drawn faded (a click on a fix hides nothing); all birds, a
+    bird with a fix in its trail but none within 30 min is drawn at its
+    last fix as last seen (white dot, grey ring). README has a new section,
+    The map, with all its rules; the map's ? help says the same.
+  - Self-test: faded fixes 385 of 385 after the cursor; no trail, no track;
+    last seen at the last fix 2 h after a bird's last record; the
+    last-seen rule on every bird drawn; hover a last-seen bird. Server test:
+    last seen and left out. Headless Chrome draws the map late: the
+    self-test now draws it itself (`map.redraw()`) before it clicks or
+    hovers, which also steadies the older click-a-fix check.
+  - Positions of records, checked: between two fixes at most 30 min apart
+    for 100% of Simon's records (5 birds checked), 97.8% of the geese's and
+    87.7% of the starts file's; no position for 2.0% of the geese's (bursts
+    without a fix within 5 s).
 
 ## Next
 
@@ -240,10 +255,6 @@ Imports (24 cores; DuckDB capped at 2 GB):
   are to be tried by the user and colleagues.
 - Goose file: 6,199 GT bouts, most of 20-80 records; that is what the file
   holds (gaps over 0.5 s between them).
-- All birds: a bird is shown only with a fix within 30 min of the cursor
-  (checked: 3,000 of 3,000 cases on Simon's data). A bird whose trail has
-  fixes but none that near is hidden with its trail (23 of 3,000 cases, 6 h
-  trail). Asked the user whether to show it as last seen.
 - Stopping was checked on Linux only; on Windows, Ctrl+C and ports behave
   differently, to try with colleagues.
 - The self-test is made for headless Chrome's fast clock. Run at real speed,

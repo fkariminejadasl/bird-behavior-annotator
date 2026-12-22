@@ -343,9 +343,14 @@ class Dataset:
         return {k: _list(v) for k, v in data.items() if k != "device"}
 
     def population(self, t: int, start: int, ann=None) -> dict:
-        """All birds at time t: where each was (as positions, but up to 30 min
-        from a fix), and its fixes with labels from start (and 30 min before t)
-        to t. Birds without a fix within 30 min of t are left out."""
+        """All birds at time t (start: where the trail begins), each with its
+        fixes with labels from start (and 30 min before t) to t:
+
+        - a bird with a fix within 30 min of t: where it was at t (as
+          positions, but up to 30 min from a fix); seen None
+        - else a bird with a fix from start to t: at its last fix, last seen
+          then (seen, ms)
+        - else the bird is left out."""
         lo = min(start, t - INTERP_MS)
         data = self.fix_labels(lo, t + INTERP_MS + 1, None, ann)
         birds = []
@@ -353,13 +358,15 @@ class Dataset:
             mine = data["device"] == device
             ft = data["t"][mine]
             lat, lon = interpolate(ft, data["lat"][mine], data["lon"][mine], [t])
-            if np.isnan(lat[0]):
-                continue
             past = mine & (data["t"] <= t)
             fixes = {k: _list(v[past]) for k, v in data.items() if k != "device"}
-            birds.append(
-                {"device": int(device), "lat": lat[0], "lon": lon[0], "fixes": fixes}
-            )
+            bird = {"device": int(device), "lat": lat[0], "lon": lon[0], "seen": None}
+            if np.isnan(lat[0]):
+                if not fixes["t"] or fixes["t"][-1] < start:
+                    continue
+                bird.update(lat=fixes["lat"][-1], lon=fixes["lon"][-1])
+                bird["seen"] = fixes["t"][-1]
+            birds.append({**bird, "fixes": fixes})
         return {"t": t, "start": start, "birds": birds}
 
     def burst_labels(self, device: int, fix_ms: int) -> dict | None:

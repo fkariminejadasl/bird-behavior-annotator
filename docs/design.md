@@ -124,6 +124,10 @@ files without cutting them.
   only), 1 h, 6 h, 1 day, whole overview. Default: focus bird, whole overview (as
   birdapp); with all birds, 1 h. Click a bird to make it the focus bird; click
   a fix to jump there.
+- One bird (changed 2026-12-22, asked by the user): the trail before the
+  cursor in full colour, the overview's track after the cursor faded (not
+  with trail none), so a click on a fix hides nothing. A 1 h to 1 day trail
+  reaches before the overview's start when needed.
 - **Colours**: grey track line. Each fix is a dot coloured by the most common
   label of its burst; a dark ring when the burst holds more than one label;
   grey when unlabeled. Colour by: annotation, GT, pred, or the best there is
@@ -140,7 +144,9 @@ files without cutting them.
   at that moment; a Play button moves time (x60 to x3600). The label at a
   moment is that of the bird's last fix, if at most 30 min before; the
   position is interpolated as for records, but also taken from a fix up to
-  30 min away; birds without a fix within 30 min are left out. One query for
+  30 min away. A bird without a fix within 30 min, but with one in its trail,
+  is drawn at its last fix as a white dot with a grey ring, last seen (added
+  2026-12-22, asked by the user); other birds are left out. One query for
   all birds (`Dataset.population`, 25-37 ms on Simon's 15 birds).
 - Play at 1x moves the cursor through the IMU data (gaps squeezed); faster, it
   moves in clock time, also between bursts, and the IMU window jumps to the

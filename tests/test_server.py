@@ -364,8 +364,16 @@ def test_population(tmp_path):
     # Their fixes up to t, with labels
     assert one["fixes"]["t"] == [T0] and one["fixes"]["pred"] == [5]
     assert two["fixes"]["pred"] == [3]
-    # At 01:00 neither bird has a fix within 30 min
-    assert ds.population(T0 + 3600_000, T0)["birds"] == []
+    assert one["seen"] is None and two["seen"] is None
+    # At 01:00 neither bird has a fix within 30 min. With a trail from 00:00
+    # each is at its last fix, last seen then; with no trail, neither shows
+    t = T0 + 3600_000
+    one, two = ds.population(t, T0)["birds"]
+    assert (one["lat"], one["lon"], one["seen"]) == (52.1, 4.1, T0 + 300_000)
+    assert (two["lat"], two["lon"], two["seen"]) == (53.0, 5.0, T0)
+    # A trail from 00:10, after their last fixes, or no trail: neither shows
+    assert ds.population(t, T0 + 600_000)["birds"] == []
+    assert ds.population(t, t)["birds"] == []
 
 
 def test_window_centred_on_a_moment(two_bursts):

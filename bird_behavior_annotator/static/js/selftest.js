@@ -152,7 +152,10 @@ async function mapChecks(bba, check, settle, S) {
   // Click a fix: the IMU window goes to its burst
   const tr = m.track;
   const k = Math.floor(tr.t.length / 2);
-  for (let i = 0; i < 30 && !m.map.queryRenderedFeatures({ layers: ["fixes"] }).length; i++) await wait(100);
+  // Wait until the map has drawn this track (it draws on its own time)
+  const drawn = () => m.map.redraw().queryRenderedFeatures({ layers: ["fixes"] })
+    .some((f) => f.properties.t === tr.t[k]);
+  for (let i = 0; i < 50 && !drawn(); i++) await wait(100);
   const p = m.map.project([tr.lon[k], tr.lat[k]]); // the map shows the whole track now
   const canvas = m.map.getCanvas();
   const r = canvas.getBoundingClientRect();
@@ -325,6 +328,42 @@ async function birdsChecks(bba, check, settle, S) {
   await setTrail("1d");
   const day = m.count("pop-fixes");
   check("a longer trail shows more fixes", day > none, `none ${none}, 1 day ${day}`);
+  const pop = m.pop;
+  const rule = pop.birds.every((b) => b.seen == null || (pop.t - b.seen > 30 * 60e3 && b.seen >= pop.start));
+  check("all birds: last seen only with no fix within 30 min, but one in the trail", rule,
+    `${pop.birds.filter((b) => b.seen != null).length} of ${pop.birds.length} birds last seen`);
+  // 2 h after the focus bird's last record, 1-day trail: last seen at its last fix
+  const fb = S().bird;
+  const later = new URLSearchParams({ t: fb.last + 2 * 3600e3, start: fb.last + 2 * 3600e3 - 86400e3 });
+  const lp = await (await fetch(`/api/population?${later}`)).json();
+  const mine = lp.birds.find((b) => b.device === fb.device);
+  m.setPopulation(lp, fb.device);
+  const dot = m.data["pop-now"].features.find((f) => f.properties.device === fb.device);
+  check("all birds: after its last fix, a bird is last seen there", mine && mine.seen === mine.fixes.t.at(-1)
+    && dot && dot.properties.seen === mine.seen && dot.geometry.coordinates[0] === mine.fixes.lon.at(-1),
+    mine ? `last seen ${((lp.t - mine.seen) / 3600e3).toFixed(1)} h before` : "not shown");
+  if (mine) { // hover it: when it was last seen
+    m.map.jumpTo({ center: [mine.lon, mine.lat], zoom: 14 });
+    const p = m.map.project([mine.lon, mine.lat]);
+    // Headless Chrome seldom runs animation frames, so the map is drawn here
+    const seenDot = () => m.map.redraw().queryRenderedFeatures([p.x, p.y], { layers: ["pop-now"] })
+      .some((f) => f.properties.seen >= 0);
+    for (let i = 0; i < 50 && !seenDot(); i++) await wait(100);
+    const r = m.map.getCanvas().getBoundingClientRect();
+    const move = (x, y) => m.map.getCanvas().dispatchEvent(
+      new MouseEvent("mousemove", { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
+    // The map may not have handled the first move yet: away and back again
+    let html = "";
+    for (let i = 0; i < 10 && !html.includes("last seen"); i++) {
+      move(p.x + 150, p.y + 80);
+      await wait(100);
+      m.map.redraw();
+      move(p.x, p.y);
+      await wait(300);
+      html = m.popup.isOpen() ? m.popup.getElement().textContent : "";
+    }
+    check("all birds: hover a last-seen bird: when", html.includes("last seen") && html.includes("before"), html.slice(0, 120));
+  }
   await setTrail("1h");
 
   const speed = document.getElementById("speed");
@@ -375,18 +414,33 @@ async function birdsChecks(bba, check, settle, S) {
     const t = S().cursor;
     const q = new URLSearchParams({ device: long.device, start: Math.round(t - 86400e3), end: Math.round(t) + 1 });
     const want = (await (await fetch(`/api/track?${q}`)).json()).t.length;
-    check("one bird, trail 1 day: the day before the cursor", m.count("fixes") === want,
-      `${m.count("fixes")} fixes drawn, ${want} in that day; the overview starts ${((t - S().ovStart) / 3600e3).toFixed(1)} h before the cursor`);
-    await setTrail("overview");
+    check("one bird, trail 1 day: the day before the cursor", m.countTrack(true) === want,
+      `${m.countTrack(true)} fixes drawn, ${want} in that day; the overview starts ${((t - S().ovStart) / 3600e3).toFixed(1)} h before the cursor`);
+    const q2 = new URLSearchParams({ device: long.device, start: Math.floor(t) + 1, end: Math.round(S().ovEnd) });
+    const after = (await (await fetch(`/api/track?${q2}`)).json()).t.length;
+    check("one bird: the overview's track after the cursor, faded", m.countTrack(false) === after && after > 0,
+      `${m.countTrack(false)} faded, ${after} after the cursor`);
+    await setTrail("none");
+    check("one bird, no trail: no track", m.countTrack(true) + m.countTrack(false) <= 1,
+      `${m.countTrack(true) + m.countTrack(false)} fixes`);
+    // ?selftest&look=trail leaves this bird with a 1-day trail, to look at
+    await setTrail(new URLSearchParams(location.search).get("look") === "trail" ? "1d" : "overview");
+    if (trail.value === "1d") controls.querySelector(".fit").click();
   } else {
     console.log("SELFTEST (no bird with 2 days of data: one-bird trail not checked)");
   }
 
-  // ?selftest&look=all leaves all birds on the map, with 6 h trails, to look at
-  if (new URLSearchParams(location.search).get("look") === "all") {
+  // ?selftest&look=all leaves all birds on the map, with 6 h trails, to look at;
+  // look=seen: the population 2 h after the focus bird's last record
+  const look = new URLSearchParams(location.search).get("look");
+  if (look === "all" || look === "seen") {
     controls.querySelector('.birds button[data-v="all"]').click();
-    await setTrail("6h");
+    await setTrail(look === "all" ? "6h" : "1d");
     controls.querySelector(".fit").click();
+    if (look === "seen" && mine) {
+      m.setPopulation(lp, fb.device);
+      m.map.jumpTo({ center: [mine.lon, mine.lat], zoom: 11 });
+    }
   }
 }
 
