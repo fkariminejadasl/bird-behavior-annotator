@@ -139,14 +139,37 @@ Imports (24 cores; DuckDB capped at 2 GB):
     cleaner file for the same 15 gulls than `app_data.csv`).
   - 43 tests.
 
+- Session 6 (2026-12-22), video:
+  - `videos.py` and `videos.csv` (bird, file, start, offset); `/api/videos`,
+    `/video/<id>` (Range requests, so the browser can jump), and saving the
+    offset; `static/js/video.js`, the video panel.
+  - The cursor sets the frame; Space or Play plays the video and the cursor
+    and IMU window follow; moving the video moves the cursor; -1/-0.1/+0.1/+1
+    s move the video against the data and save the offset.
+  - A spoonbill class set (codes 1-17, keys 1-9 and Shift+0-7); class sets
+    may leave codes out and go past 9.
+  - The overview keeps the cursor in view (it kept the window's start, which
+    can be days earlier when a gap is squeezed); the info panel says "between
+    bursts" in a gap.
+  - Spoonbill test data: `video_annotated_data.csv` (Lok et al., 690 fixes, 5
+    birds) turned into the 8-column format in the scratch folder
+    (`spoonbill/spoonbill_video_8col.csv`) and imported as `ds_spoonbill`,
+    with a `videos.csv` for the two downloaded videos of bird 763.
+  - 47 tests (new: videos.csv, MP4 length, offset, Range; the browser
+    self-test on the spoonbill video: frame at the cursor, offset buttons,
+    the cursor following the video and a played video).
+  - `pyproject.toml`: `starlette>=0.39`, for the Range requests.
+
 ## Next
 
-- Session 6, video: `videos.csv`, video panel, sync both ways, offset
-  nudge. See the session table in `docs/design.md`. First the user's
-  questions about the app. Then: a spoonbill dataset (from
-  `spoonbill_final/spoonbill_starts.csv` or `video_annotated_data.csv`),
-  which needs a spoonbill class set of 16 behaviours: more than the keys
-  0-9.
+- Goose data with GPS positions and height: the brent goose CSV used so far
+  (`brent_goose_starts.csv`) has neither; the tag files
+  (`brent_goose/ACC_correct`) have both. To be decided with the user, see the
+  open points.
+- Session 7, colleagues: INSTALL.md (Windows, macOS, Linux), a read-only lane
+  for another annotator's file, jump to the next disagreement, low confidence
+  or unlabeled. Session 8: Ornitela files and the database read directly,
+  `predict` with the model.
 
 ## Open points
 
@@ -161,7 +184,9 @@ Imports (24 cores; DuckDB capped at 2 GB):
   it shows as a 1-record burst; 116 bursts overlap the next one.
 - Fixes at latitude 0 and longitude 0 (664 in Simon's file) are kept in the
   dataset, and left out of the map and of the positions.
-- Play does not follow a video yet (session 6).
+- The importer takes columns by position: a CSV with a header in another
+  order (as Lok's `video_annotated_data.csv`, 12 columns) would be read
+  wrongly as the birdapp format. Converted by hand for now.
 - Dataset folders made before 2026-12-21 (layout 1) must be imported again,
   with `--force`; label files are kept. All in the scratch folder are done.
 - Headless Chrome runs no animation frames, so the self-test cannot drive

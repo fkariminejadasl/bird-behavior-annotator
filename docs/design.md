@@ -191,8 +191,20 @@ files without cutting them.
   align, and save it.
 - Browsers play MP4 (H.264) and WebM. Other formats: convert once with ffmpeg
   (command in the README).
-- No example video yet: built last, tested with any short MP4 and the goose
-  data.
+- Built in session 6 with the spoonbill videos of Lok et al. 2023 (NIOZ,
+  DOI 10.25850/nioz/7b.b.yd): their names give bird and start time, and
+  `video_annotated_data.csv` gives each record's time on its video, which
+  agrees with the names to the second.
+- The video panel is a column between the map and the info panel, shown when
+  the focus bird has videos. A video at second s shows the data at start +
+  offset + s. The cursor sets the frame; a playing video (Space or Play) moves
+  the cursor and the IMU window; moving the video moves the cursor; a click on
+  the IMU plot pauses it there. Offset buttons -1, -0.1, +0.1, +1 s keep the
+  frame and move the cursor, and save the offset at once.
+- The server sends video files with Range requests (Starlette 0.39 or newer),
+  so the browser can jump in them.
+- Class sets can have more than 10 classes: keys 0-9, then Shift+0-9 for
+  10-19, and codes left out (spoonbill: 1-17).
 
 ### Data
 

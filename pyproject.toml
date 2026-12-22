@@ -15,6 +15,7 @@ dependencies = [
     "pyarrow>=15",  # Parquet files and tables between DuckDB and Python
     "pandas>=2.0",  # small tables in the tests and the server
     "fastapi>=0.110",  # the web server of the app (from session 2)
+    "starlette>=0.39",  # FastAPI's base: 0.39 answers Range requests, to seek in videos
     "uvicorn>=0.27",  # runs the FastAPI server
 ]
 

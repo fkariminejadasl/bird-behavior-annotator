@@ -1,7 +1,9 @@
 """Class sets: the behavior names, colours and keys of each kind of bird.
 
-A label is a class code, 0 to 9, as in the CSV files. The key that sets it is
-the code itself, so the number on a button, the key and the file agree.
+A label is a class code, as in the CSV files. The key that sets it is the code
+itself, so the number on a button, the key and the file agree; codes 10-19 are
+Shift+0 to Shift+9 (shown as ⇧0). A set may leave codes out (None), as the
+spoonbill codes start at 1.
 """
 
 from dataclasses import dataclass
@@ -10,17 +12,22 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class ClassSet:
     name: str
-    names: tuple[str, ...]
-    colors: tuple[str, ...]
+    names: tuple[str | None, ...]  # by code; None: no class with that code
+    colors: tuple[str | None, ...]
 
     def key(self, code: int) -> str:
-        """The keyboard key of a class code: the code."""
-        return str(code)
+        """The keyboard key of a class code: the code; 10-19: Shift+0-9."""
+        return str(code) if code < 10 else f"⇧{code - 10}"
+
+    def is_class(self, code) -> bool:
+        return (
+            isinstance(code, int)
+            and 0 <= code < len(self.names)
+            and bool(self.names[code])
+        )
 
     def label_name(self, code: int) -> str:
-        if 0 <= code < len(self.names):
-            return self.names[code]
-        return str(code)
+        return self.names[code] if self.is_class(code) else str(code)
 
 
 # The gull classes and colours of birdapp (bird-behavior-map)
@@ -82,4 +89,50 @@ GOOSE = ClassSet(
     ),
 )
 
-CLASS_SETS = {c.name: c for c in (GULL, GOOSE)}
+# Lok et al. 2023 (behaviours.csv of the NIOZ data, codes 1-16) and beg (17),
+# as bird-behavior scripts/data/prepare_spoonbill_data.py codes them
+SPOONBILL = ClassSet(
+    name="spoonbill",
+    names=(
+        None,
+        "sit-rest",
+        "stand-rest",
+        "sit-preen",
+        "stand-preen",
+        "washing",
+        "sit-alert",
+        "stand-alert",
+        "fly-flap",
+        "fly-soar",
+        "walk",
+        "for-search",
+        "for-handle",
+        "for-intake",
+        "stand-other",
+        "stand-shake-feathers",
+        "drink",
+        "beg",
+    ),
+    colors=(
+        None,
+        "#1f77b4",
+        "#aec7e8",
+        "#2ca02c",
+        "#98df8a",
+        "#17becf",
+        "#ff7f0e",
+        "#ffbb78",
+        "#d62728",
+        "#ff9896",
+        "#8c564b",
+        "#e377c2",
+        "#f7b6d2",
+        "#9467bd",
+        "#7f7f7f",
+        "#c7c7c7",
+        "#bcbd22",
+        "#dbdb8d",
+    ),
+)
+
+CLASS_SETS = {c.name: c for c in (GULL, GOOSE, SPOONBILL)}

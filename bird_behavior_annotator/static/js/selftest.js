@@ -34,7 +34,8 @@ export async function selftest(bba) {
   check("Right: half a window on", w1.start > w0.start && w1.start <= w0.end, `${w0.start} -> ${w1.start}`);
   key("ArrowLeft");
   await settle();
-  check("Left: back again", S().win.start === w0.start, `${S().win.start} vs ${w0.start}`);
+  // Back to the start, give or take the holes of a burst (records missing)
+  check("Left: back again", Math.abs(S().win.start - w0.start) <= 1000, `${S().win.start} vs ${w0.start}`);
 
   key("ArrowRight", true);
   await settle();
@@ -126,6 +127,7 @@ export async function selftest(bba) {
   if (bba.map) await mapChecks(bba, check, settle, S);
   await labelChecks(bba, check, settle, S);
   if (bba.map) await birdsChecks(bba, check, settle, S);
+  if (bba.video) await videoChecks(bba, check, settle, S);
 
   // Put things back as they were
   [...document.querySelectorAll("#len button")].find((b) => Number(b.dataset.v) === lenBefore)?.click();
@@ -218,14 +220,15 @@ async function labelChecks(bba, check, settle, S) {
   check(`drag on the IMU plot selects whole records${frames ? "" : " (no frames: drag handed over)"}`,
     sel && sel.t0 === w.t[i0] && sel.t1 > sel.t0, JSON.stringify(sel));
 
-  press("0");
+  const code = S().info.classes.names.findIndex((n) => n); // the first class (0, or 1)
+  press(String(code));
   await busy();
   let ann = S().win.ann;
-  check("key 0 labels the selection 0", ann.length > 0 && ann.every((a) => a.label === 0)
+  check(`key ${code} labels the selection ${code}`, ann.length > 0 && ann.every((a) => a.label === code)
     && ann[0].t_start === sel.t0, JSON.stringify(ann));
   check("then no selection", S().sel === null);
   check("the info panel shows the label", document.getElementById("info").textContent.includes(
-    S().info.classes.names[0]) || S().cursor < sel.t0);
+    S().info.classes.names[code]) || S().cursor < sel.t0);
 
   press("z", { ctrlKey: true });
   await busy();
@@ -350,4 +353,52 @@ async function birdsChecks(bba, check, settle, S) {
     await setTrail("6h");
     controls.querySelector(".fit").click();
   }
+}
+
+// Video: the cursor sets the frame, the offset buttons save, the video moves
+// the cursor
+async function videoChecks(bba, check, settle, S) {
+  const vp = bba.video;
+  const v = vp.videos[0];
+  const press = (key) => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  const t = v.start + v.offset * 1000 + 60e3; // 1 min into the video
+  await bba.selectBird(v.device, { start: t, cursor: t });
+  bba.centerOn(t);
+  await settle();
+  for (let i = 0; i < 50 && (vp.video.readyState < 1 || vp.video.seeking); i++) await wait(100);
+  check("video: shown for the bird at the cursor", !vp.el.hidden && vp.current === v, v.name);
+  check("video: the frame of the cursor time", Math.abs(vp.video.currentTime - 60) < 0.1,
+    `${vp.video.currentTime.toFixed(2)} s`);
+
+  // +0.1 s: the frame stays, the cursor moves 0.1 s, and videos.csv has it
+  const c0 = S().cursor;
+  vp.el.querySelector('.video-bar button[data-d="0.1"]').click();
+  await wait(300);
+  await settle();
+  const saved = (await fetch("/api/videos").then((r) => r.json()))[v.id].offset;
+  check("video: +0.1 s moves the cursor 0.1 s", Math.abs(S().cursor - c0 - 100) < 2, `${S().cursor - c0} ms`);
+  check("video: the offset is saved", saved === 0.1, `${saved}`);
+  vp.el.querySelector('.video-bar button[data-d="-0.1"]').click();
+  await wait(300);
+  await settle();
+
+  // Move the video: the cursor follows. Headless Chrome runs the page's clock
+  // faster than the video player, whose "seeked" event comes after any wait;
+  // so the test sends that event itself, as the player does
+  vp.video.currentTime = 120;
+  vp.video.dispatchEvent(new Event("seeked"));
+  await wait(300);
+  await settle();
+  check("video: moving it moves the cursor", Math.abs(S().cursor - (v.start + v.offset * 1000 + 120e3)) < 50,
+    `${S().cursor - v.start} ms into the video`);
+
+  // Space: the video plays, the cursor follows
+  const c1 = S().cursor;
+  press(" ");
+  await wait(1500);
+  const playing = vp.playing;
+  press(" ");
+  await settle();
+  check("video: Space plays it, the cursor follows", playing && S().cursor > c1 + 500,
+    `${playing ? "played" : "did not play"}, ${S().cursor - c1} ms`);
 }

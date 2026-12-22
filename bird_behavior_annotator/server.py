@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from bird_behavior_annotator.dataset import Dataset
 from bird_behavior_annotator.export import FORMATS, export_csv
 from bird_behavior_annotator.labels import Labels
+from bird_behavior_annotator.videos import read_videos, save_offset
 
 STATIC = Path(__file__).parent / "static"
 
@@ -39,6 +40,11 @@ class Edit(BaseModel):
 
 class Annotator(BaseModel):
     annotator: str
+
+
+class Offset(BaseModel):
+    id: int
+    offset: float  # s
 
 
 class Export(BaseModel):
@@ -139,6 +145,31 @@ def create_app(folder: Path) -> FastAPI:
         annotator: str | None = None,
     ):
         return ds.navigator(device, buckets, frame(annotator))
+
+    @app.get("/api/videos")
+    def videos():
+        """The videos of videos.csv; a file is fetched as /video/<id>."""
+        out = []
+        for v in read_videos(ds.folder):
+            v = {k: x for k, x in v.items() if k != "path"}
+            out.append(v)
+        return out
+
+    @app.get("/video/{video_id}")
+    def video(video_id: int):
+        # FileResponse answers Range requests, so the browser can seek
+        for v in read_videos(ds.folder):
+            if v["id"] == video_id and v["exists"]:
+                return FileResponse(v["path"])
+        raise HTTPException(404, f"no video {video_id}")
+
+    @app.post("/api/videos/offset")
+    def video_offset(o: Offset):
+        try:
+            save_offset(ds.folder, o.id, o.offset)
+        except (ValueError, OSError) as e:
+            raise HTTPException(400, str(e))
+        return {"id": o.id, "offset": round(o.offset, 2)}
 
     @app.post("/api/edit")
     def edit(e: Edit):

@@ -116,7 +116,7 @@ class Labels:
         if end <= start:
             raise ValueError("the selection is empty")
         if action == "set":
-            if label is None or not 0 <= label < len(self.ds.classes.names):
+            if not self.ds.classes.is_class(label):
                 raise ValueError(f"label {label} is not a class")
             new = [r + (label,) for r in self.ds.record_runs(device, start, end)]
         elif action == "erase":

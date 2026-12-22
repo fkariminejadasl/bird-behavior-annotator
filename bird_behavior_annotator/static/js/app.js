@@ -8,6 +8,7 @@ import { Overview } from "./overview.js";
 import { Navigator } from "./navigator.js";
 import { MapView } from "./map.js";
 import { setupHelp } from "./help.js";
+import { VideoPanel } from "./video.js";
 
 const LENGTHS = [3, 5, 10, 20, 30, 60]; // s, the window length buttons
 const WHEEL_LENGTHS = [1, 2, 3, 5, 10, 20, 30, 60, 120, 300, 600];
@@ -43,6 +44,7 @@ const S = {
 };
 let imu, overview, nav;
 let map = null; // none when the data has no positions
+let video = null; // none when the dataset has no videos.csv
 
 function saveSettings() {
   const { len, squeeze, yFixed, tz, ovLen, basemap, colorBy, snap, birds, trailOne, trailAll, speed } = S;
@@ -110,22 +112,22 @@ async function loadWindow(start, cursor, follow, center = false) {
     return;
   }
   S.win = w;
-  if (!fastPlay()) { // fast play keeps its own time, often between bursts
+  if (!driven()) { // fast play and video keep their own time, often between bursts
     S.cursor = w.t.length ? (cursor != null && cursor >= w.start && cursor < w.end ? cursor : w.start) : null;
   }
   imu.setData(w, S.len, inWindow(S.cursor) ? S.cursor : null);
   imu.setSelection(S.sel);
-  if (map) {
-    map.setWindow(w);
-    cursorMoved();
-  }
+  if (map) map.setWindow(w);
+  cursorMoved();
   $("imu-note").textContent = windowNote(w);
   if (w.t.length) {
     overview.setWindow(w.start, w.end);
     nav.setWindow(w.start, w.end);
-    if (follow && (w.start < S.ovStart || w.start > S.ovEnd)) { // keep the window in view
+    // Keep the cursor (else the window) in the overview
+    const at = inWindow(S.cursor) ? S.cursor : w.start;
+    if (follow && (at < S.ovStart || at > S.ovEnd)) {
       const len = S.ovEnd - S.ovStart;
-      setOverview(w.start - 0.1 * len, w.start + 0.9 * len);
+      setOverview(at - 0.5 * len, at + 0.5 * len);
     }
   }
   showInfo();
@@ -202,8 +204,35 @@ function inWindow(t) {
   return t != null && w && w.t.length && t >= w.start && t < w.end;
 }
 
+// t is within a burst of the window: at most 0.5 s after a record, as the
+// gaps are cut there
+function inBurst(t) {
+  const w = S.win;
+  if (!inWindow(t)) return false;
+  const i = upperBound(w.t, t) - 1;
+  return i >= 0 && t - w.t[i] <= 500;
+}
+
 function fastPlay() {
   return S.playing && S.speed > 1;
+}
+
+// Fast play or a playing video moves the cursor in clock time
+function driven() {
+  return fastPlay() || (video != null && video.playing);
+}
+
+// The cursor goes to t, in clock time (fast play, video): the IMU window follows
+function followTime(t, playing) {
+  S.cursor = t;
+  imu.setCursorX(inWindow(t) ? imu.xOf(t) : null);
+  cursorMoved();
+  if (performance.now() - infoShown > 200) showInfo();
+  const w = S.win;
+  if (w && w.t.length && !inWindow(t) && !busy && !waiting) {
+    if (playing && t >= w.end) goTo(t, t); // the next data, ahead of the cursor
+    else if (!playing) centerOn(t);
+  }
 }
 
 // Where the bird was at time t, [lon, lat]: at the record at or before t in
@@ -217,8 +246,9 @@ function positionAt(t) {
   return map ? map.trackPosition(t) : null;
 }
 
-// The cursor moved: the map follows, with all birds at that time
+// The cursor moved: the map and the video follow, with all birds at that time
 function cursorMoved() {
+  if (video && S.bird) video.show(S.bird.device, S.cursor);
   if (!map || S.cursor == null) return;
   map.setTime(S.cursor);
   map.setCursor(positionAt(S.cursor));
@@ -261,7 +291,7 @@ function showInfo() {
   infoShown = performance.now();
   const b = S.bird, w = S.win;
   const rows = [["Bird", `<b>${b.device}</b>: ${fmt(b.records)} records, ${fmt(b.fixes)} fixes`]];
-  if (w && w.t.length && S.cursor != null && !inWindow(S.cursor)) {
+  if (w && w.t.length && S.cursor != null && !inBurst(S.cursor)) {
     rows.push(["Cursor", `${T.dateTime(S.cursor, 2)} ${T.zoneName()}`]);
     const where = positionAt(S.cursor);
     if (where) rows.push(["Position", `${where[1].toFixed(6)}, ${where[0].toFixed(6)} <span class="muted">(between fixes)</span>`]);
@@ -481,10 +511,16 @@ function onWheel(direction) {
 
 let lastFrame = 0;
 
+function showPlaying(on) {
+  $("play").innerHTML = on ? "&#10074;&#10074; Pause" : "&#9654; Play";
+  $("play").classList.toggle("on", on);
+}
+
 function togglePlay() {
+  // A video at the cursor: it plays, and the cursor follows it
+  if (!S.playing && video && video.toggle()) return;
   S.playing = !S.playing;
-  $("play").innerHTML = S.playing ? "&#10074;&#10074; Pause" : "&#9654; Play";
-  $("play").classList.toggle("on", S.playing);
+  showPlaying(S.playing);
   if (S.playing) {
     lastFrame = performance.now();
     setTimeout(frame, 30);
@@ -506,11 +542,7 @@ function frame() {
       togglePlay();
       return;
     }
-    S.cursor = t;
-    imu.setCursorX(inWindow(t) ? imu.xOf(t) : null);
-    cursorMoved();
-    if (now - infoShown > 200) showInfo();
-    if (w && w.t.length && t >= w.end && !busy && !waiting) goTo(t, t);
+    followTime(t, true);
   } else if (w && w.t.length && !busy && !waiting) {
     const xd = (imu.cursorX ?? 0) + dt;
     if (xd >= imu.lastX()) {
@@ -576,6 +608,7 @@ function setupControls() {
   });
   const c = S.info.classes;
   c.names.forEach((name, k) => {
+    if (!name) return; // no class with this code (spoonbills start at 1)
     const b = document.createElement("button");
     b.innerHTML = `<span class="swatch" style="background:${c.colors[k]}"></span>${c.keys[k]} ${esc(name)}`;
     b.title = `Key ${c.keys[k]}: label the selection ${name}`;
@@ -647,6 +680,18 @@ function setupControls() {
   });
 }
 
+async function makeVideo() {
+  const list = await get("/api/videos");
+  if (!list.some((v) => v.exists)) return null;
+  const panel = new VideoPanel($("video-panel"), {
+    onTime: followTime,
+    onState: (playing) => { if (!S.playing) showPlaying(playing); },
+    onGo: (t) => centerOn(t + 1000),
+  });
+  panel.setVideos(list);
+  return panel;
+}
+
 function makeMap() {
   if (!S.info.positions) {
     $("map").textContent = "No positions in this data, so no map.";
@@ -682,6 +727,7 @@ async function init() {
     .join("");
   imu = new ImuPlot($("imu"), S.info.classes, {
     onCursor: (t) => {
+      if (video && video.playing) video.video.pause(); // the click wins: the video goes there
       S.cursor = t;
       cursorMoved();
       showInfo();
@@ -695,6 +741,7 @@ async function init() {
   overview = new Overview({ onSeek: (t) => centerOn(t), onSelect: setSelection, altitude: S.info.altitude });
   nav = new Navigator($("navigator"), S.info.classes.colors, { onRange });
   map = makeMap();
+  video = await makeVideo();
   setupControls();
   setupHelp();
   markButtons();
@@ -710,7 +757,7 @@ async function init() {
   imu.resize(); // the layout is settled now
   // For the tests: http://127.0.0.1:8050/?selftest presses keys and checks
   window.bba = {
-    state: () => S, busy: () => busy || waiting != null || popBusy, goTo, selectBird, imu, overview, nav, map,
+    state: () => S, busy: () => busy || waiting != null || popBusy, goTo, centerOn, selectBird, imu, overview, nav, map, video,
     setSelection,
   };
   if (location.search.includes("selftest")) import("./selftest.js").then((m) => m.selftest(window.bba));

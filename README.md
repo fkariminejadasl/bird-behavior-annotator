@@ -3,8 +3,8 @@
 Annotate bird accelerometer (IMU) data record by record, with a map, GPS plots
 and video. A small web app that runs on your own computer.
 
-**In development.** Done: the viewer with the map, labeling with export, and
-many birds at once (sessions 1-5). Next: video; see
+**In development.** Done: the viewer with the map, labeling with export, many
+birds at once, and video (sessions 1-6). Next: for colleagues; see
 [docs/status.md](docs/status.md).
 
 ## Install
@@ -78,6 +78,7 @@ history of every change (who, when, what).
 | key or button | action |
 |---|---|
 | 0-9 | label the selection |
+| Shift+0-9 | codes 10-19, for class sets with more classes (spoonbill) |
 | Delete, Erase | erase the labels in the selection |
 | G, Copy GT | the GT labels become yours in the selection (unlabeled where GT has none) |
 | P, Copy pred | the same with the pred labels |
@@ -86,6 +87,37 @@ history of every change (who, when, what).
 
 A label is stored per run of records: it stops at a gap over 0.5 s and where
 a new fix starts, as the GT bouts.
+
+## Video
+
+Put a `videos.csv` in the dataset folder, one row per video:
+
+```
+bird,file,start,offset
+763,/home/me/videos/movie763_20130817_16535900.mp4,2013-08-17 16:53:59.00,0
+```
+
+| column | value |
+|---|---|
+| bird | the device |
+| file | the video file: a full path, or one from the dataset folder |
+| start | when the video starts, in the clock of the data (UTC), `YYYY-MM-DD HH:MM:SS[.ff]` |
+| offset | seconds that line the video up with the data; 0 to start with |
+
+When the bird at the cursor has a video at that time, it shows next to the
+map, at the frame of the cursor time.
+
+- Move the cursor (click, keys): the video goes to that moment.
+- Space or Play: the video plays, and the cursor and the IMU plot follow it.
+  Moving the video yourself moves the cursor too.
+- -1 s, -0.1 s, +0.1 s, +1 s: move the video against the data until they
+  agree (a flap you see at the flap in the IMU data). The offset is saved in
+  `videos.csv` at each click.
+- The buttons under the video list the bird's videos: click one to go there.
+
+Browsers play MP4 (H.264) and WebM. Convert other videos once, with
+[ffmpeg](https://ffmpeg.org): `ffmpeg -i in.avi -c:v libx264 -crf 23 -c:a aac
+-movflags +faststart out.mp4`.
 
 ## Export
 
@@ -120,7 +152,8 @@ python -m bird_behavior_annotator info data_dataset
   CSV and named `data_dataset`; `--out` puts it elsewhere. The CSV is not
   changed. A 1.6 GB CSV takes 15-35 s, by the number of processor cores, and
   at most 2.3 GB of memory.
-- `--classes`: `gull` (default) or `goose`, the class set of the labels.
+- `--classes`: `gull` (default), `goose` or `spoonbill`, the class set of the
+  labels. Spoonbill: the codes of Lok et al. 2023 (1-16) and beg (17).
 - `--force` imports again into an existing dataset folder. Label files in it
   are kept.
 - `info` shows, per bird, the time range and the counts of records, fixes, GT

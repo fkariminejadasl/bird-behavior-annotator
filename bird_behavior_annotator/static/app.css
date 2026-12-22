@@ -108,3 +108,12 @@ button.help {
 .legend .sw { width: 10px; height: 10px; border: 1px solid rgba(0, 0, 0, 0.2); }
 .legend .sw.box { background: transparent; border-width: 2px; }
 .legend .ln { width: 14px; height: 3px; }
+
+#video-panel {
+  flex: 1.3; min-width: 320px; display: flex; flex-direction: column; gap: 3px;
+  background: #fff; border: 1px solid #ddd; border-radius: 4px; padding: 4px;
+}
+#video-panel[hidden] { display: none; }
+#video-panel video { flex: 1; min-height: 0; width: 100%; background: #000; }
+.video-bar, .video-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.video-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
