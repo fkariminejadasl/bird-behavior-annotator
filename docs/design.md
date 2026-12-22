@@ -254,8 +254,16 @@ stays low; writes sorted by bird and time). By default next to the CSV, named
 - IMU window queries: records of one bird in a time range. Over about 20,000
   records, the server sends min and max per pixel column instead (looks the
   same, stays fast).
-- Later: read Ornitela export files and the e-ecology database directly,
-  reusing `bird_behavior_map/ornitela.py` and `database.py`; run the model
+- Ornitela export files are read directly (`ornitela.py`, done before
+  session 8, for the geese with positions): raw counts (divided by the tag's
+  counts per g, measured as bird-behavior's `acc_calibrate` scale_only, or
+  given) and calibrated exports; x and y swapped; a burst takes the GPS fix
+  nearest its first record within 5 s, else its own start as a fix without
+  position; seconds the tag wrote 1 s late are corrected; GT labels from a
+  CSV by tag and time (x, y, z pick the record where a time is written
+  twice). All records are kept, not cut to segments of 20.
+- Later: read the e-ecology database directly, reusing
+  `bird_behavior_map/database.py`; run the model
   (`bird_behavior_map/model.py`, `models/197_best.pth`) to fill pred.
 
 ### Tools
@@ -308,7 +316,7 @@ session N, update `docs/status.md`, give the commit message.
 | 5 | many birds | all-birds mode, trails, population at cursor time, Play | 1.5 h |
 | 6 | video | `videos.csv`, video panel, sync both ways, offset nudge | 1.5 h |
 | 7 | colleagues | INSTALL.md (Windows, macOS, Linux, as birdapp's), compare lane for another annotator's file, jump to disagreement / low confidence / unlabeled | 1.5 h |
-| 8 | more inputs | Ornitela files and database read directly, `predict` with the model | 2 h |
+| 8 | more inputs | database read directly, `predict` with the model (Ornitela files: done before) | 2 h |
 
 After session 4 the app does the main job: annotate one bird record by record.
 Sessions 5-8 can come in any order.
@@ -332,6 +340,7 @@ low as these packages allow, since colleagues may have an older Python.
 | `examples/6004_gull.csv` (from bird-behavior-map) | 13 columns, pred only, 4,300 records |
 | `~/Downloads/bird/data/final/starts_gimu_behavior.csv` | GT and pred and positions, 86,760 records |
 | `~/Downloads/bird/data/brent_goose_final/brent_goose_starts.csv` | goose, GT only, bursts of minutes, no positions |
+| `~/Downloads/bird/data/brent_goose/ACC_correct/*.csv` with `brent_goose_final/brent_goose_segments_v2.csv` (set clean) | Ornitela raw exports of 3 geese, 1,333,052 records, positions and altitude; 56,300 clean GT records |
 | `~/Downloads/bird/data/simon/app_data.csv` | 1.6 GB, 15 Ornitela gulls, 3 months, header, ISO time: size and speed only (a poor file: repeated rows, records without index, lat 0 lon 0) |
 
 ## Verification

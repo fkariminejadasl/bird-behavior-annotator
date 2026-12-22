@@ -3,6 +3,7 @@
 python -m bird_behavior_annotator data.csv     (or a dataset folder) runs the app
 
 python -m bird_behavior_annotator import data.csv [--out FOLDER] [--classes goose]
+python -m bird_behavior_annotator import tag1.csv tag2.csv --out FOLDER [--gt labels.csv]
 python -m bird_behavior_annotator info FOLDER   (or the CSV it was made from)
 python -m bird_behavior_annotator export FOLDER --annotator NAME [--fill-gt]
     [--format starts|app] [--only-labeled] [--out FILE]
@@ -49,7 +50,21 @@ def show_info(path: Path) -> None:
     speed = ", speed km/h, divided by 3.6" if src["speed_unit"] == "km/h" else ""
     header = ", header" if src["header"] else ""
     print(f"Dataset folder  {ds.folder}")
-    print(f"Source          {src['path']} ({src['columns']} columns{header}{speed})")
+    if src.get("kind", "").startswith("ornitela"):
+        files = src["files"]
+        print(f"Source          {src['kind']}, {len(files)} file(s): {files[0]}")
+        for f in files[1:]:
+            print(f"                {f}")
+        scales = ", ".join(f"{d}: {v:g}" for d, v in src["scales"].items())
+        print(f"Counts per g    {scales}")
+        if "gt" in src:
+            g = src["gt"]
+            where = f" ({g['filter']})" if g.get("filter") else ""
+            print(f"GT labels       {g['file']}{where}")
+    else:
+        print(
+            f"Source          {src['path']} ({src['columns']} columns{header}{speed})"
+        )
     print(f"Imported        {m['imported']}, in {m['import_seconds']:g} s")
     print(
         f"Classes         {m['classes']}; {m['sample_rate']} records per second;"
@@ -177,13 +192,34 @@ def main(argv=None):
     p.add_argument("--no-browser", action="store_true", help="do not open the browser")
     p = sub.add_parser("import", help="convert a CSV into a dataset folder")
     p.add_argument(
-        "csv", type=Path, help="CSV, 8 columns (starts.csv) or 12-13 (birdapp)"
+        "csv",
+        type=Path,
+        nargs="+",
+        help="CSV, 8 columns (starts.csv) or 12-13 (birdapp); or Ornitela tag"
+        " files, one or more",
     )
     out_and_classes(p)
     p.add_argument(
         "--force",
         action="store_true",
         help="import again into a dataset folder; its label files are kept",
+    )
+    p.add_argument(
+        "--scale",
+        action="append",
+        metavar="DEVICE=COUNTS",
+        help="Ornitela raw counts: the counts per g of a tag (default: measured"
+        " from its still moments); once per tag",
+    )
+    p.add_argument(
+        "--gt",
+        type=Path,
+        help="Ornitela: GT labels, a CSV with device_id, time_utc and label",
+    )
+    p.add_argument(
+        "--gt-filter",
+        metavar="COLUMN=VALUE",
+        help="only the GT rows with this value, as set=clean",
     )
     p = sub.add_parser("info", help="show what a dataset folder holds")
     p.add_argument("path", type=Path, help="dataset folder, or the CSV it came from")
@@ -217,7 +253,20 @@ def main(argv=None):
         if args.command == "serve":
             run_app(args.path, args.out, args.classes, args.port, not args.no_browser)
         elif args.command == "import":
-            import_csv(args.csv, args.out, args.classes, args.force)
+            scales = {}
+            for item in args.scale or []:
+                device, _, counts = item.partition("=")
+                scales[int(device)] = float(counts)
+            files = args.csv if len(args.csv) > 1 else args.csv[0]
+            import_csv(
+                files,
+                args.out,
+                args.classes,
+                args.force,
+                scales=scales or None,
+                gt=args.gt,
+                gt_filter=args.gt_filter,
+            )
         elif args.command == "info":
             show_info(args.path)
         elif args.command == "export":

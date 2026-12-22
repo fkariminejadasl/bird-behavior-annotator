@@ -234,13 +234,30 @@ async function labelChecks(bba, check, settle, S) {
   await busy();
   check("Ctrl+Z undoes it", S().win.ann.length === 0, JSON.stringify(S().win.ann));
 
-  // Double-click: the whole burst; P: its pred labels become the annotation
-  u.over.dispatchEvent(new MouseEvent("dblclick", at(0.5)));
+  // Double-click on a labeled record: the whole burst; P (or G): its pred (or
+  // GT) labels become the annotation. Data labeled in parts only (the geese)
+  // may have none at the start: then the window moves to the first bout.
+  const source = S().bird.pred_records ? "pred" : "gt";
+  if (!S().win[source].length) {
+    const q = new URLSearchParams({ device: S().bird.device, buckets: 5000 });
+    const nav = await (await fetch(`/api/navigator?${q}`)).json();
+    const b0 = nav[source].findIndex((v) => v != null);
+    q.set("start", nav.start + b0 * nav.bucket_ms);
+    q.set("seconds", 3600);
+    const wide = await (await fetch(`/api/window?${q}`)).json();
+    const bout = wide[source][0];
+    bba.centerOn((bout.t_start + bout.t_end) / 2);
+    await settle();
+  }
+  const bout = S().win[source].find((iv) => iv.t_end > S().win.start);
+  const mid = (Math.max(bout.t_start, S().win.start) + bout.t_end) / 2;
+  const iMid = Math.max(0, S().win.t.findIndex((t) => t >= mid));
+  const xMid = S().win.x[iMid];
+  u.over.dispatchEvent(new MouseEvent("dblclick", at(xMid)));
   await busy();
   const b = S().sel;
-  const under = S().win.t[S().win.x.filter((x) => x <= 0.5).length - 1]; // the record clicked
+  const under = S().win.t[S().win.x.filter((x) => x <= xMid).length - 1]; // the record clicked
   check("double-click selects the burst", b && b.t0 <= under && under < b.t1, JSON.stringify(b));
-  const source = S().win.pred.length ? "pred" : "gt";
   press(source === "pred" ? "p" : "g");
   await busy();
   ann = S().win.ann;
@@ -365,19 +382,26 @@ async function videoChecks(bba, check, settle, S) {
   await bba.selectBird(v.device, { start: t, cursor: t });
   bba.centerOn(t);
   await settle();
-  for (let i = 0; i < 50 && (vp.video.readyState < 1 || vp.video.seeking); i++) await wait(100);
+  // Wait for the video to load and take the seek that waited for it. Headless
+  // Chrome's clock jumps ahead while the video loads, as no timer waits for
+  // it; requests to the app do hold the clock, so real time passes
+  for (let i = 0; i < 500 && (vp.video.readyState < 1 || vp.pending != null); i++) {
+    await fetch("/api/videos");
+  }
+  for (let i = 0; i < 50 && vp.video.seeking; i++) await wait(100);
   check("video: shown for the bird at the cursor", !vp.el.hidden && vp.current === v, v.name);
   check("video: the frame of the cursor time", Math.abs(vp.video.currentTime - 60) < 0.1,
-    `${vp.video.currentTime.toFixed(2)} s`);
+    `${vp.video.currentTime.toFixed(2)} s, ready state ${vp.video.readyState}`);
 
   // +0.1 s: the frame stays, the cursor moves 0.1 s, and videos.csv has it
   const c0 = S().cursor;
+  const o0 = v.offset;
   vp.el.querySelector('.video-bar button[data-d="0.1"]').click();
   await wait(300);
   await settle();
   const saved = (await fetch("/api/videos").then((r) => r.json()))[v.id].offset;
   check("video: +0.1 s moves the cursor 0.1 s", Math.abs(S().cursor - c0 - 100) < 2, `${S().cursor - c0} ms`);
-  check("video: the offset is saved", saved === 0.1, `${saved}`);
+  check("video: the offset is saved", Math.abs(saved - (o0 + 0.1)) < 1e-6, `${o0} -> ${saved}`);
   vp.el.querySelector('.video-bar button[data-d="-0.1"]').click();
   await wait(300);
   await settle();

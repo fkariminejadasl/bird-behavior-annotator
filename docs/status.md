@@ -160,21 +160,41 @@ Imports (24 cores; DuckDB capped at 2 GB):
     the cursor following the video and a played video).
   - `pyproject.toml`: `starlette>=0.39`, for the Range requests.
 
+- Ornitela tag files (2026-12-22, brought forward from session 8, for the
+  geese with positions and altitude; the user chose the clean label set as
+  GT):
+  - `ornitela.py`: raw (counts) and calibrated (g) exports, one or more files;
+    `import FILE ... --out`, `--scale DEVICE=COUNTS`, `--gt FILE`,
+    `--gt-filter COLUMN=VALUE`; `info` lists the files, scales and GT file.
+  - Goose class 10, Sitting (Shift+0): a clean label.
+  - The three goose tags (`ds_goose_tags` in the scratch folder): 1,333,052
+    records (all ACC rows), 3,377 bursts, 3,383 fixes (3,343 with a
+    position; 40 bursts have no GPS fix within 5 s), import 2 s. Counts per
+    g 1044.0, 962.6 and 961.4 (bird-behavior: 1044.0, 962.7, 961.4). GT:
+    56,300 records, each label as many as in the clean set; x, y, z equal to
+    the segments file within 0.000002 g.
+  - The tags write the second 1 s late now and then (139 times, 1,668
+    records in the 2025 tags): corrected. In the segments file 216 clean
+    and 570 transition records sit at such a written time, in 31 and 84
+    segments; there the file's order by time mixes the two seconds.
+  - The self-test finds a labeled burst when the start has none; it waits for
+    the video with requests to the app (the headless clock ran ahead of the
+    loading, so the video check failed now and then); the offset check works
+    from any offset.
+  - 56 tests (new: Ornitela raw and calibrated, late seconds, scales, GT by
+    time and by x, y, z, several files, the command line, the three geese).
+
 ## Next
 
-- Goose data with GPS positions and height: the brent goose CSV used so far
-  (`brent_goose_starts.csv`) has neither; the tag files
-  (`brent_goose/ACC_correct`) have both. To be decided with the user, see the
-  open points.
 - Session 7, colleagues: INSTALL.md (Windows, macOS, Linux), a read-only lane
   for another annotator's file, jump to the next disagreement, low confidence
-  or unlabeled. Session 8: Ornitela files and the database read directly,
-  `predict` with the model.
+  or unlabeled. Session 8: the database read directly, `predict` with the
+  model.
+- First: the user's questions about the app.
 
 ## Open points
 
 - On GitHub: fkariminejadasl/bird-behavior-annotator, branch main.
-- No example video yet (needed for session 6).
 - Tested only on Python 3.15 with the newest packages. On Python 3.10, pip
   takes older versions (the newest need 3.11 or 3.12).
 - Simon's `app_data.csv` is a poor file (decided 2026-12-17): it is used only
@@ -200,3 +220,9 @@ Imports (24 cores; DuckDB capped at 2 GB):
   are to be tried by the user and colleagues.
 - Goose file: 6,199 GT bouts, most of 20-80 records; that is what the file
   holds (gaps over 0.5 s between them).
+- Ornitela: the fix tolerance (5 s) and the late-second rule were set on the
+  three goose tags; other tags may need other values. Calibrated exports were
+  tried on one small file (bird-behavior-map's example).
+- Ornitela export: the date_time column is the fix time and the index runs
+  over the whole burst (up to 11,004 records), so bursts are not cut into
+  segments of 20 records as bird-behavior's training files are.

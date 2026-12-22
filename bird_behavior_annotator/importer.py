@@ -53,7 +53,7 @@ from pathlib import Path
 
 import duckdb
 
-from bird_behavior_annotator import __version__
+from bird_behavior_annotator import __version__, ornitela
 from bird_behavior_annotator.classes import CLASS_SETS
 
 SAMPLE_RATE = 20  # records per second
@@ -151,8 +151,9 @@ def _runs(src: str, label: str, keys: list[str], extra: str) -> str:
     """
 
 
-def _convert(con, csv_path: Path, source: dict, tmp: Path, log) -> dict:
-    """Write the data files into tmp. Returns counts of the CSV rows."""
+def _read_csv(con, csv_path: Path, source: dict, tmp: Path, log):
+    """Write tmp/all.parquet, the records sorted by bird and time. Returns its
+    path, the fixes query (None: from the records), and counts of the rows."""
     columns = COLUMNS[: source["columns"]]
     types = ", ".join(f"{sql_str(c)}: {sql_str(t)}" for c, t in columns)
     read = (
@@ -215,9 +216,19 @@ def _convert(con, csv_path: Path, source: dict, tmp: Path, log) -> dict:
         FROM b ORDER BY device, t, row
         ) TO {sql_str(every)} (FORMAT parquet)""")
     raw.unlink()
-    con.execute(f"CREATE VIEW every AS SELECT * FROM read_parquet({sql_str(every)})")
-    (kept,) = con.execute("SELECT count(*) FROM every").fetchone()
+    (kept,) = con.execute(f"SELECT count(*) FROM {sql_str(every)}").fetchone()
+    counts = {
+        "rows": rows,
+        "rows_skipped": skipped,
+        "rows_repeated": rows - skipped - kept,
+    }
+    return every, None, counts
 
+
+def _write(con, every: Path, fixes: str | None, tmp: Path, log) -> None:
+    """Write the data files into tmp from the sorted records (all.parquet);
+    the fixes from the records, or from a query of their own."""
+    con.execute(f"CREATE VIEW every AS SELECT * FROM read_parquet({sql_str(every)})")
     queries = {
         "records": "SELECT device, t, fix_t, idx, x, y, z, speed FROM every",
         "fixes": """
@@ -243,6 +254,8 @@ def _convert(con, csv_path: Path, source: dict, tmp: Path, log) -> dict:
             "any_value(conf) AS confidence, ",
         ),
     }
+    if fixes is not None:
+        queries["fixes"] = fixes
     for name, query in queries.items():
         log(f"Writing {name}.parquet ...")
         if name == "pred":
@@ -251,11 +264,6 @@ def _convert(con, csv_path: Path, source: dict, tmp: Path, log) -> dict:
             f"COPY ({query}) TO {sql_str(tmp / f'{name}.parquet')}"
             " (FORMAT parquet, COMPRESSION zstd)"
         )
-    return {
-        "rows": rows,
-        "rows_skipped": skipped,
-        "rows_repeated": rows - skipped - kept,
-    }
 
 
 def _counts(con, folder: Path) -> dict:
@@ -289,18 +297,36 @@ def _utc(timestamp: float) -> str:
 
 
 def import_csv(
-    csv_path: Path,
+    csv_path,
     folder: Path | None = None,
     classes: str = "gull",
     force: bool = False,
     log=print,
+    scales: dict | None = None,
+    gt: Path | None = None,
+    gt_filter: str | None = None,
 ) -> dict:
-    """Convert a CSV into a dataset folder. Returns the content of dataset.json.
+    """Convert a CSV, or Ornitela tag files (one path or a list), into a dataset
+    folder. Returns the content of dataset.json.
 
     An existing dataset is imported again only with force; its label files and
-    any other file not written here are kept.
+    any other file not written here are kept. For Ornitela files: scales,
+    {device: counts per g}, and the GT labels (gt, gt_filter): see ornitela.py.
     """
-    csv_path = Path(csv_path).resolve()
+    paths = [
+        Path(p).resolve()
+        for p in (csv_path if isinstance(csv_path, list) else [csv_path])
+    ]
+    csv_path = paths[0]
+    ornitela_kind = ornitela.kind_of(csv_path)
+    if len(paths) > 1 and not ornitela_kind:
+        raise ValueError(
+            "several files: only Ornitela tag files can be imported together"
+        )
+    if len(paths) > 1 and not folder:
+        raise ValueError("several files: give the dataset folder with --out")
+    if (scales or gt) and not ornitela_kind:
+        raise ValueError("--scale and --gt are for Ornitela tag files")
     folder = Path(folder) if folder else default_folder(csv_path)
     if classes not in CLASS_SETS:
         raise ValueError(f"unknown class set {classes}; known: {sorted(CLASS_SETS)}")
@@ -309,9 +335,10 @@ def import_csv(
             f"{folder} holds a dataset already. To import again, give --force"
             " (label files are kept)."
         )
-    source = sniff(csv_path)
-    if source["speed_unit"] == "km/h":
-        log("The header gives the speed in km/h: divided by 3.6, to m/s.")
+    if not ornitela_kind:
+        source = sniff(csv_path)
+        if source["speed_unit"] == "km/h":
+            log("The header gives the speed in km/h: divided by 3.6, to m/s.")
     start = time.time()
     folder.mkdir(parents=True, exist_ok=True)
     tmp = folder / TMP_DIR
@@ -322,7 +349,13 @@ def import_csv(
         con.execute(f"SET temp_directory = {sql_str(tmp / 'duckdb')}")
         con.execute(f"SET memory_limit = {sql_str(MEMORY_LIMIT)}")
         con.execute("SET preserve_insertion_order = true")
-        rows = _convert(con, csv_path, source, tmp, log)
+        if ornitela_kind:
+            every, fixes, rows, source = ornitela.read(
+                con, paths, tmp, CLASS_SETS[classes], log, scales, gt, gt_filter
+            )
+        else:
+            every, fixes, rows = _read_csv(con, csv_path, source, tmp, log)
+        _write(con, every, fixes, tmp, log)
         counts = {**rows, **_counts(con, tmp)}
         con.close()
         stat = csv_path.stat()

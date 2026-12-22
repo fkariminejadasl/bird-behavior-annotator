@@ -59,8 +59,9 @@ GULL = ClassSet(
     ),
 )
 
-# GOOSE_NAMES of bird-behavior scripts/data/prepare_brent_goose_starts.py;
-# the colours are the ten of matplotlib's tab10
+# GOOSE_NAMES of bird-behavior scripts/data/prepare_brent_goose_starts.py
+# (codes 0-9, the transition labels), and Sitting (10, a clean label); the
+# colours are the ten of matplotlib's tab10, and a light brown
 GOOSE = ClassSet(
     name="goose",
     names=(
@@ -74,6 +75,7 @@ GOOSE = ClassSet(
         "Resting",
         "Swimming",
         "Walking",
+        "Sitting",  # 10: in the clean label set only (brent_goose_segments_v2.csv)
     ),
     colors=(
         "#1f77b4",
@@ -86,6 +88,7 @@ GOOSE = ClassSet(
         "#7f7f7f",
         "#bcbd22",
         "#17becf",
+        "#c49c94",
     ),
 )
 

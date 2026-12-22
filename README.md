@@ -4,8 +4,8 @@ Annotate bird accelerometer (IMU) data record by record, with a map, GPS plots
 and video. A small web app that runs on your own computer.
 
 **In development.** Done: the viewer with the map, labeling with export, many
-birds at once, and video (sessions 1-6). Next: for colleagues; see
-[docs/status.md](docs/status.md).
+birds at once, video (sessions 1-6), and Ornitela tag files read directly.
+Next: for colleagues; see [docs/status.md](docs/status.md).
 
 ## Install
 
@@ -58,7 +58,8 @@ explains it.
 | 1x, x60, x600, x3600 (next to Play) | play speed. 1x: the IMU data at clock speed. Faster: clock time, 60 to 3600 times faster; with all birds, the whole group moves on the map, and the IMU window follows |
 
 The background maps need internet; without it the track still shows. A data
-set without positions (as the goose file) has no map.
+set without positions (as `brent_goose_starts.csv`) has no map; the goose tag
+files have positions (see Import Ornitela tag files).
 
 The browser remembers these settings, and where you were in each dataset.
 
@@ -159,6 +160,38 @@ python -m bird_behavior_annotator info data_dataset
 - `info` shows, per bird, the time range and the counts of records, fixes, GT
   and pred records; then the records per class.
 
+## Import Ornitela tag files
+
+The CSV exports of Ornitela tags are read as they are, one or more files at
+once (several files need `--out`):
+
+```bash
+python -m bird_behavior_annotator import ACC_correct/*.csv --out ds_goose_tags \
+    --classes goose --gt brent_goose_segments_v2.csv --gt-filter set=clean
+```
+
+| export | told apart by | x, y, z | burst |
+|---|---|---|---|
+| raw | `acc_x`, `UTC_timestamp` (ms) | counts, divided by the tag's counts per g | `SEN_ACC_20Hz_START` to the next start |
+| calibrated | `x_g`, `UTC_datetime` (s) | g | the `SENSORS` rows of one second |
+
+- x and y are swapped, to the axes the models learned (x = Ornitela y), as in
+  bird-behavior.
+- Counts per g: measured per tag from its still moments (as bird-behavior's
+  calibration: 1044.0, 962.7 and 961.4 for the three geese), or given with
+  `--scale 370389=962.7`.
+- GPS fixes: those with a position (not 0, 0); speed km/h to m/s; altitude
+  above sea level. A burst belongs to the fix nearest its first record, at
+  most 5 s away; without one, it gets its own start as fix, without a
+  position.
+- Raw records keep the times the tag wrote. Where the tag wrote the second
+  1 s late (the time steps back 880 or 950 ms, then on by about 1 s), the
+  records get 1 s more: 1,668 records in the goose tags.
+- `--gt FILE`: GT labels, a CSV with `device_id`, `time_utc` (ms) and `label`
+  (class names or codes), matched to the records by tag and time. Where the
+  tag wrote a time twice, the `x`, `y`, `z` columns, if there, pick the
+  record. `--gt-filter COLUMN=VALUE` keeps only some rows, as `set=clean`.
+
 ## Input CSV
 
 One row per record. A header line is allowed and skipped.
@@ -190,7 +223,7 @@ taken in file order. A row repeated exactly is kept once.
 | `seconds.parquet` | second with records: activity (spread of x, y, z) |
 | `gt.parquet` | GT bout: start, end, label |
 | `pred.parquet` | run of records with one pred label and confidence |
-| `dataset.json` | class set, sample rate, source file, counts |
+| `dataset.json` | class set, sample rate, source file(s), counts |
 | `labels_<name>.sqlite` | your labels and their history (made by the app) |
 
 Parquet is a compact table file; pandas reads it with `pd.read_parquet`. The
