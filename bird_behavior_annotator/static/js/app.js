@@ -147,6 +147,7 @@ function windowNote(w) {
 // ---- The overview and the navigator box
 
 let ovToken = 0;
+let trackToken = 0; // the newest request for the map's track
 
 async function setOverview(a, b) {
   const first = S.bird.first, end = S.bird.last + 50;
@@ -156,18 +157,39 @@ async function setOverview(a, b) {
   S.ovEnd = a + len;
   nav.setRange(S.ovStart, S.ovEnd);
   const token = ++ovToken;
+  const tracked = ++trackToken;
   const range = { device: S.bird.device, start: Math.round(S.ovStart), end: Math.round(S.ovEnd) };
   const [ov, track] = await Promise.all([
     get("/api/overview", { ...range, points: 2000 }),
-    map ? get("/api/track", { ...range, annotator: S.annotator }) : null,
+    map ? getTrack() : null,
   ]);
   if (token !== ovToken) return; // a newer one is on its way
   overview.setData(ov, S.ovStart, S.ovEnd);
   if (S.win && S.win.t.length) overview.setWindow(S.win.start, S.win.end);
-  if (map) {
-    map.setTrack(track, S.bird.device);
-    map.setTime(S.cursor);
-  }
+  if (map && tracked === trackToken) showTrack(track);
+}
+
+// The focus bird's fixes for the map: those of the overview, and with a trail
+// of 1 h to 1 day also that much before it, so the cursor anywhere in the
+// overview has its whole trail
+function getTrack() {
+  const ms = map.trailMs("one") || 0;
+  return get("/api/track", {
+    device: S.bird.device, start: Math.round(S.ovStart - ms), end: Math.round(S.ovEnd), annotator: S.annotator,
+  });
+}
+
+function showTrack(track) {
+  map.setTrack(track, S.bird.device, S.ovStart);
+  map.setTime(S.cursor);
+}
+
+// The trail changed: the fixes before the overview may be needed
+async function reloadTrack() {
+  if (!map || !S.bird) return;
+  const token = ++trackToken;
+  const track = await getTrack();
+  if (token === trackToken) showTrack(track);
 }
 
 // The navigator box moved (a..b); click: the time clicked, if it was a click
@@ -703,7 +725,10 @@ function makeMap() {
       onHover: (t, device) => get("/api/burst_labels", { device: device ?? S.bird.device, t, annotator: S.annotator }),
       onSettings: (key, value) => { S[key] = value; saveSettings(); },
       onPickBird: (device, t) => selectBird(device, { start: t, cursor: t }).catch(showError),
-      onChange: refreshPopulation,
+      onChange: () => {
+        refreshPopulation();
+        if (map.mode === "one") reloadTrack().catch(showError);
+      },
       basemap: S.basemap,
       colorBy: S.colorBy,
       birds: S.birds,

@@ -196,6 +196,14 @@ Imports (24 cores; DuckDB capped at 2 GB):
   - 58 tests (new: the port after a stop; Ctrl+C with a video download open,
     then a start on the same port). Both fail on the old code.
 
+- Map trail of one bird (2026-12-22, reported by the user: the 1-day trail
+  looked short, and grew only after a click in the navigator): the map had
+  the fixes of the overview only, so a trail reached back no further than
+  the overview's start (2.4 h, at the cursor's usual place). The map now
+  also fetches the trail's length before the overview, and again when the
+  trail changes. Self-test check: 327 fixes drawn of 327 in the day (before:
+  29); Simon's and the geese's data.
+
 ## Next
 
 - Session 7, colleagues: INSTALL.md (Windows, macOS, Linux), a read-only lane
@@ -232,6 +240,10 @@ Imports (24 cores; DuckDB capped at 2 GB):
   are to be tried by the user and colleagues.
 - Goose file: 6,199 GT bouts, most of 20-80 records; that is what the file
   holds (gaps over 0.5 s between them).
+- All birds: a bird is shown only with a fix within 30 min of the cursor
+  (checked: 3,000 of 3,000 cases on Simon's data). A bird whose trail has
+  fixes but none that near is hidden with its trail (23 of 3,000 cases, 6 h
+  trail). Asked the user whether to show it as last seen.
 - Stopping was checked on Linux only; on Windows, Ctrl+C and ports behave
   differently, to try with colleagues.
 - The self-test is made for headless Chrome's fast clock. Run at real speed,

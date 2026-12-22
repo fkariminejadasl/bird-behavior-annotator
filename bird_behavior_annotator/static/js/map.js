@@ -324,8 +324,11 @@ export class MapView {
     return [null, false];
   }
 
-  setTrack(tr, focus) {
+  // The focus bird's fixes; from: the overview's start (the fixes before it
+  // are only for the trail)
+  setTrack(tr, focus, from = -Infinity) {
     this.track = tr;
+    this.trackFrom = from;
     this.focus = focus;
     this.painted = null;
     this.paintTrack();
@@ -482,7 +485,8 @@ export class MapView {
     if (this.mode === "all" && this.pop) {
       for (const b of this.pop.birds) points.push([b.lon, b.lat]);
     } else if (this.track) {
-      for (let i = 0; i < this.track.t.length; i++) points.push([this.track.lon[i], this.track.lat[i]]);
+      const tr = this.track;
+      for (let i = lowerBound(tr.t, this.trackFrom); i < tr.t.length; i++) points.push([tr.lon[i], tr.lat[i]]);
     }
     if (!points.length) return;
     let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;

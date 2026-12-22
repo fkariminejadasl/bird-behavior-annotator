@@ -364,6 +364,24 @@ async function birdsChecks(bba, check, settle, S) {
   await settle();
   check("one bird again: its whole overview", m.mode === "one" && trail.value === "overview");
 
+  // One bird, trail 1 day, the cursor near the overview's start: the whole
+  // day before the cursor is drawn, also the part before the overview
+  const long = S().info.birds.reduce((a, b) => (b.last - b.first > a.last - a.first ? b : a));
+  if (long.last - long.first > 2 * 86400e3) {
+    const at = long.first + 2 * 86400e3;
+    await bba.selectBird(long.device, { start: at, cursor: at });
+    await settle();
+    await setTrail("1d");
+    const t = S().cursor;
+    const q = new URLSearchParams({ device: long.device, start: Math.round(t - 86400e3), end: Math.round(t) + 1 });
+    const want = (await (await fetch(`/api/track?${q}`)).json()).t.length;
+    check("one bird, trail 1 day: the day before the cursor", m.count("fixes") === want,
+      `${m.count("fixes")} fixes drawn, ${want} in that day; the overview starts ${((t - S().ovStart) / 3600e3).toFixed(1)} h before the cursor`);
+    await setTrail("overview");
+  } else {
+    console.log("SELFTEST (no bird with 2 days of data: one-bird trail not checked)");
+  }
+
   // ?selftest&look=all leaves all birds on the map, with 6 h trails, to look at
   if (new URLSearchParams(location.search).get("look") === "all") {
     controls.querySelector('.birds button[data-v="all"]').click();
